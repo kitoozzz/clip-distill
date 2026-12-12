@@ -1,0 +1,16 @@
+[project]
+name = "clip-distill"
+version = "0.1.0"
+description = "极简 Agent 原生内容采集与知识提炼工具（抖音/B站/公众号/网页 → Markdown / 思源）"
+requires-python = ">=3.11"
+dependencies = [
+    "httpx>=0.27.0",
+    "python-dotenv>=1.0.0",
+    "pyyaml>=6.0.0",
+    "trafilatura>=2.0.0",
+    "yt-dlp>=2025.1.1",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
