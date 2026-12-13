@@ -98,25 +98,6 @@ def ydl_opts(extra: dict | None = None) -> dict:
     return opts
 
 
-async def fetch_bili_comments(client: httpx.AsyncClient, bvid: str) -> list[str]:
-    try:
-        r = await client.get(f"https://api.bilibili.com/x/web-interface/view?bvid={bvid}", timeout=8)
-        aid = r.json().get("data", {}).get("aid")
-        if not aid:
-            return []
-        r2 = await client.get(
-            f"https://api.bilibili.com/x/v2/reply/main?type=1&oid={aid}&mode=3&ps=5", timeout=8
-        )
-        replies = r2.json().get("data", {}).get("replies") or []
-        return [
-            f"[赞{c.get('like', 0)}] {(c.get('content') or {}).get('message', '').strip()}"
-            for c in replies[:5]
-            if (c.get("content") or {}).get("message")
-        ]
-    except Exception:
-        return []
-
-
 async def transcribe_media(media_path: Path, client: httpx.AsyncClient) -> str:
     if not shutil.which("ffmpeg"):
         raise RuntimeError("未找到 ffmpeg，请先安装并加入 PATH")
@@ -180,17 +161,12 @@ async def fetch_bili(url: str, preview: bool, client: httpx.AsyncClient) -> dict
         "url": info.get("webpage_url") or url,
         "duration": info.get("duration") or 0,
     }
-    comments_task = asyncio.create_task(fetch_bili_comments(client, bvid))
     if preview:
-        return {
-            **base,
-            "description": (info.get("description") or "").strip()[:300],
-            "top_comments": await comments_task,
-        }
+        return {**base, "description": (info.get("description") or "").strip()[:300]}
 
     cached = read_cache(source_key)
     if cached:
-        return {**base, "text": cached, "top_comments": await comments_task, "cached": True}
+        return {**base, "text": cached, "cached": True}
 
     sub_url = pick_subtitle_url(info)
     text = ""
@@ -209,7 +185,7 @@ async def fetch_bili(url: str, preview: bool, client: httpx.AsyncClient) -> dict
             text = await transcribe_media(files[0], client)
 
     write_cache(source_key, text)
-    return {**base, "text": text, "top_comments": await comments_task, "cached": False}
+    return {**base, "text": text, "cached": False}
 
 
 def extract_web_fields(html: str, url: str) -> tuple[str, str, str]:
@@ -241,16 +217,16 @@ async def fetch_web(url: str, preview: bool, client: httpx.AsyncClient) -> dict:
     if not preview and (cached := read_cache(source_key)):
         return {
             "source_key": source_key, "platform": plat, "title": "", "author": "",
-            "url": url, "text": cached, "top_comments": [], "cached": True,
+            "url": url, "text": cached, "cached": True,
         }
     r = await client.get(url, follow_redirects=True, timeout=20)
     r.raise_for_status()
     title, author, text = extract_web_fields(r.text, str(r.url))
     base = {"source_key": source_key, "platform": plat, "title": title, "author": author, "url": str(r.url)}
     if preview:
-        return {**base, "duration": 0, "description": text[:300], "top_comments": []}
+        return {**base, "duration": 0, "description": text[:300]}
     write_cache(source_key, text)
-    return {**base, "text": text, "top_comments": [], "cached": False}
+    return {**base, "text": text, "cached": False}
 
 
 async def fetch_local(path: Path, preview: bool, client: httpx.AsyncClient) -> dict:
@@ -259,12 +235,12 @@ async def fetch_local(path: Path, preview: bool, client: httpx.AsyncClient) -> d
     source_key = f"local:{path.stem}_{sig}"
     base = {"source_key": source_key, "platform": "local", "title": path.stem, "author": "", "url": str(path.resolve())}
     if preview:
-        return {**base, "duration": 0, "description": f"本地文件 ({st.st_size // 1024} KB)", "top_comments": []}
+        return {**base, "duration": 0, "description": f"本地文件 ({st.st_size // 1024} KB)"}
     if cached := read_cache(source_key):
-        return {**base, "text": cached, "top_comments": [], "cached": True}
+        return {**base, "text": cached, "cached": True}
     text = await transcribe_media(path, client)
     write_cache(source_key, text)
-    return {**base, "text": text, "top_comments": [], "cached": False}
+    return {**base, "text": text, "cached": False}
 
 
 async def fetch_one(target: str, preview: bool, client: httpx.AsyncClient) -> dict:
@@ -294,7 +270,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Clip-Distill 统一内容采集脚本")
     ap.add_argument("targets", nargs="+", help="URL 或本地音视频路径")
     mode = ap.add_mutually_exclusive_group()
-    mode.add_argument("--preview", action="store_true", help="仅拉取轻量元信息与前 5 条热评")
+    mode.add_argument("--preview", action="store_true", help="仅拉取轻量元信息（标题/时长/简介）")
     mode.add_argument("--full", action="store_true", help="获取完整原文/字幕/ASR 转录（默认）")
     args = ap.parse_args()
     results = asyncio.run(main_async(args.targets, preview=args.preview))

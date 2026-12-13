@@ -8,11 +8,11 @@ description: 极简内容采集与知识提炼技能。当用户发来抖音、B
 ## 核心工作流
 
 1. **多链接先筛再转**
-   - 当用户一次提供 >= 3 条链接或收藏列表时，先运行 `python scripts/fetch.py --preview <urls...>`，只拉取标题、时长、简介和前 5 条高赞评论。
+   - 当用户一次提供 >= 3 条链接或收藏列表时，先运行 `python scripts/fetch.py --preview <urls...>`，只拉取标题、时长和简介。
    - 快速列出每条的价值判断与推荐采集清单，经用户确认后再对选中链接执行 `--full`，避免浪费转录时间。
 
 2. **获取干净原文**
-   - 单条或确认后的链接运行 `python scripts/fetch.py --full <url>`，获取统一 JSON（含 `source_key`、`title`、`author`、`url`、`text`、`top_comments`）。
+   - 单条或确认后的链接运行 `python scripts/fetch.py --full <url>`，获取统一 JSON（含 `source_key`、`title`、`author`、`url`、`text`）。
    - 若命中本地原文缓存，直接复用，不重复消耗 ASR 费用。
 
 3. **按场景提炼笔记（单条由当前 Agent 直接完成）**
@@ -20,7 +20,6 @@ description: 极简内容采集与知识提炼技能。当用户发来抖音、B
      - 实操教程/工具使用：`templates/tutorial.md`
      - 商业/投资/观点拆解：`templates/analysis.md`
      - 深度长文/论文精读：`templates/article.md`
-   - 若 `top_comments` 含有效纠错或实操补充，在文末增加「社区补充与争议」小节；无实质内容则省略。
    - 输出标准 Markdown，顶部必须包含 YAML Frontmatter（`title`, `source_key`, `source_url`, `author`, `platform`, `tags`, `captured_at`），末尾用 `<details>` 折叠原始转录或原文摘录。
    - 批量链接（>= 5 条且用户希望后台直接跑完）改调 `python scripts/batch.py <urls_file>`。
 
