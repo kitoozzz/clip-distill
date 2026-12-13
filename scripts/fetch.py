@@ -1,30 +1,16 @@
-"""Clip-Distill 阶段 1 统一采集脚本：B站字幕优先 / 公众号与网页 / 本地音视频 32kbps 并发 ASR。"""
+"""Clip-Distill 统一采集脚本：抖音 / B站字幕优先 / 公众号与网页 / 本地音视频 32kbps 并发 ASR。"""
 from __future__ import annotations
 
-import argparse
-import asyncio
-import hashlib
-import json
-import os
-import re
-import shutil
-import subprocess
-import sys
-import tempfile
+import argparse, asyncio, hashlib, json, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
-import httpx
-import trafilatura
-import yt_dlp
+import httpx, trafilatura, yt_dlp
 from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parents[1]
 CACHE_DIR = ROOT / "cache"
-UA = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-)
+UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 HEADERS = {"User-Agent": UA, "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8"}
 SUB_LANGS = ("ai-zh", "zh-CN", "zh-Hans", "zh", "zh-Hant", "en")
 WECHAT_ERRORS = ("环境异常", "该内容已被发布者删除", "此内容因违规无法查看", "访问过于频繁")
@@ -249,6 +235,9 @@ async def fetch_one(target: str, preview: bool, client: httpx.AsyncClient) -> di
         return await fetch_local(p, preview, client)
     if is_bili(target):
         return await fetch_bili(target, preview, client)
+    import douyin  # 延迟导入避免与 douyin.py 顶部引用 read_cache/write_cache 循环依赖
+    if douyin.is_douyin(target):
+        return await douyin.fetch_douyin(target, preview, client, transcribe_fn=transcribe_media)
     if target.startswith(("http://", "https://")):
         return await fetch_web(target, preview, client)
     raise ValueError(f"不支持的目标（既非本地文件也非 URL）: {target}")

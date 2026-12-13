@@ -71,9 +71,20 @@ def test_transcribe_media_concurrency_and_cleanup(monkeypatch_env: dict[str, str
     assert created_dirs and not created_dirs[0].exists(), "临时音频目录未被自动清理"
 
 
+def test_fetch_one_routes_douyin() -> None:
+    import douyin
+
+    fake = AsyncMock(return_value={"source_key": "douyin:1", "platform": "douyin", "text": "ok", "cached": False})
+    with patch.object(douyin, "fetch_douyin", fake):
+        out = asyncio.run(fetch.fetch_one("https://v.douyin.com/abc/", False, MagicMock()))
+    assert out["source_key"] == "douyin:1"
+    assert fake.await_args.kwargs["transcribe_fn"] is fetch.transcribe_media
+
+
 if __name__ == "__main__":
     test_url_detection()
     test_parse_subtitle_text()
     test_extract_wechat_fields()
     test_transcribe_media_concurrency_and_cleanup()
+    test_fetch_one_routes_douyin()
     print("ALL TESTS PASSED")
