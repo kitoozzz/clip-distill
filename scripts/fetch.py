@@ -20,25 +20,16 @@ def is_bili(target: str) -> bool:
     host = (urlsplit(target).hostname or "").lower()
     return any(host == d or host.endswith("." + d) for d in ("bilibili.com", "b23.tv"))
 
-
 def is_wechat(target: str) -> bool:
     host = (urlsplit(target).hostname or "").lower()
     return host == "mp.weixin.qq.com" or host.endswith(".weixin.qq.com")
 
-
 def cache_path(source_key: str) -> Path:
-    safe = re.sub(r"[^a-zA-Z0-9._-]", "_", source_key)
-    return CACHE_DIR / f"{safe}.txt"
-
+    return CACHE_DIR / f"{re.sub(r'[^a-zA-Z0-9._-]', '_', source_key)}.txt"
 
 def read_cache(source_key: str) -> str | None:
     p = cache_path(source_key)
-    if p.exists():
-        text = p.read_text(encoding="utf-8").strip()
-        if text:
-            return text
-    return None
-
+    return (p.read_text(encoding="utf-8").strip() or None) if p.exists() else None
 
 def write_cache(source_key: str, text: str) -> None:
     CACHE_DIR.mkdir(parents=True, exist_ok=True)

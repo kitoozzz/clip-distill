@@ -78,7 +78,8 @@ def test_is_douyin() -> None:
 def test_dtk_preview() -> None:
     client = FakeClient(PAYLOAD)
     with tempfile.TemporaryDirectory() as cache, \
-         patch.dict("os.environ", {"DTK_API_URL": "http://dtk.local"}), \
+         patch.object(douyin, "load_dotenv"), \
+         patch.dict("os.environ", {"DTK_API_URL": "http://dtk.local", "DTK_API_KEY": ""}), \
          patch.object(fetch, "CACHE_DIR", Path(cache)):
         out = run(douyin.fetch_douyin(VIDEO, True, client))
     assert out["source_key"] == KEY and out["platform"] == "douyin"
@@ -95,7 +96,8 @@ def test_dtk_full_uses_api_text() -> None:
     payload = {"data": {**PAYLOAD["data"], "transcript": "接口字幕文本"}}
     client = FakeClient(payload)
     with tempfile.TemporaryDirectory() as cache, \
-         patch.dict("os.environ", {"DTK_API_URL": "http://dtk.local"}), \
+         patch.object(douyin, "load_dotenv"), \
+         patch.dict("os.environ", {"DTK_API_URL": "http://dtk.local", "DTK_API_KEY": ""}), \
          patch.object(fetch, "CACHE_DIR", Path(cache)):
         out = run(douyin.fetch_douyin(VIDEO, False, client))
         assert fetch.read_cache(KEY) == "接口字幕文本"
@@ -113,7 +115,8 @@ def test_dtk_full_transcribe_and_cleanup() -> None:
 
     client = FakeClient(PAYLOAD)
     with tempfile.TemporaryDirectory() as cache, \
-         patch.dict("os.environ", {"DTK_API_URL": "http://dtk.local"}), \
+         patch.object(douyin, "load_dotenv"), \
+         patch.dict("os.environ", {"DTK_API_URL": "http://dtk.local", "DTK_API_KEY": ""}), \
          patch.object(fetch, "CACHE_DIR", Path(cache)):
         out = run(douyin.fetch_douyin(VIDEO, False, client, fake_asr))
         assert fetch.read_cache(KEY) == "转写文本"
@@ -145,7 +148,8 @@ def test_fallback_without_dtk() -> None:
 def test_cache_hit_skips_media() -> None:
     client = FakeClient(PAYLOAD)
     with tempfile.TemporaryDirectory() as cache, \
-         patch.dict("os.environ", {"DTK_API_URL": "http://dtk.local"}), \
+         patch.object(douyin, "load_dotenv"), \
+         patch.dict("os.environ", {"DTK_API_URL": "http://dtk.local", "DTK_API_KEY": ""}), \
          patch.object(fetch, "CACHE_DIR", Path(cache)):
         fetch.write_cache(KEY, "已有缓存文本")
         out = run(douyin.fetch_douyin(VIDEO, False, client))
@@ -157,24 +161,31 @@ def test_source_key_falls_back_to_url_sha1() -> None:
     payload = {"data": {k: v for k, v in PAYLOAD["data"].items() if k != "aweme_id"}}
     client = FakeClient(payload)
     with tempfile.TemporaryDirectory() as cache, \
-         patch.dict("os.environ", {"DTK_API_URL": "http://dtk.local"}), \
+         patch.object(douyin, "load_dotenv"), \
+         patch.dict("os.environ", {"DTK_API_URL": "http://dtk.local", "DTK_API_KEY": ""}), \
          patch.object(fetch, "CACHE_DIR", Path(cache)):
         out = run(douyin.fetch_douyin(VIDEO, True, client))
     assert out["source_key"] == f"douyin:{hashlib.sha1(VIDEO.encode()).hexdigest()[:12]}"
 
 
 def test_dtk_v5_and_custom_path() -> None:
-    v5_payload = {"data": {"result": {"id": "8888", "title": "v5标题", "author": "v5作者", "duration": 20, "nwm_video_url": "https://media.example/v5.mp4"}}}
+    v5_payload = {"success": True, "data": {
+        "aweme_id": "8888", "caption": "v5文案标题", "author": {"display_name": "v5作者"},
+        "media": {"video_no_watermark": "https://media.example/v5.mp4", "duration": 20000},
+    }}
     client = FakeClient(v5_payload)
     with tempfile.TemporaryDirectory() as cache, \
          patch.dict("os.environ", {"DTK_API_URL": "http://dtk.local:8000", "DTK_API_KEY": "dtk_secret"}), \
          patch.object(fetch, "CACHE_DIR", Path(cache)):
         out = run(douyin.fetch_douyin(VIDEO, True, client))
-    assert out["source_key"] == "douyin:8888" and out["title"] == "v5标题" and out["author"] == "v5作者"
+    assert out["source_key"] == "douyin:8888" and out["title"] == "v5文案标题" and out["author"] == "v5作者" and out["duration"] == 20
     url, kw = client.urls[0]
-    assert url == "http://dtk.local:8000/api/v1/platforms/douyin/parse"
+    assert url == "http://dtk.local:8000/api/v1/douyin/video"
     assert kw["params"] == {"url": VIDEO, "wait": "15"}
     assert kw["headers"] == {"Authorization": "Bearer dtk_secret"}
+
+    v5_audio_only = {"success": True, "data": {"id": "8889", "caption": "纯音频", "media": {"audio": {"play_url": "https://media.example/a.mp3"}}}}
+    assert douyin._pick(v5_audio_only, True)["media"] == "https://media.example/a.mp3"
 
     client2 = FakeClient(v5_payload)
     with tempfile.TemporaryDirectory() as cache, \

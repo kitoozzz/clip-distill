@@ -17,15 +17,22 @@ def is_douyin(url: str) -> bool:
     host = (urlsplit(url).hostname or "").lower()
     return any(host == d or host.endswith("." + d) for d in DOMAINS)
 
+def _url(v) -> str | None:
+    if isinstance(v, str): return v if v.startswith("http") else None
+    if isinstance(v, list): return next((u for x in v if (u := _url(x))), None)
+    if isinstance(v, dict):
+        for k in ("video_no_watermark", "no_watermark_url", "play_url", "download_url", "url", "urls", "url_list", "play_addr", "video", "audio"):
+            if u := _url(v.get(k)): return u
+    return None
+
 def _pick(d: dict, api: bool = False) -> dict:
-    d = d.get("data") or d
-    d = d.get("result") or d
-    a, dur = d.get("author"), d.get("duration") or 0
-    plays = ((d.get("video") or {}).get("play_addr") or {}).get("url_list") or []
-    media = plays[0] if plays else (d.get("nwm_video_url") or d.get("video_url"))
-    return {"id": str(d.get("aweme_id") or d.get("id") or ""), "title": (d.get("desc") or d.get("title") or "").strip(),
-            "author": ((a.get("nickname") if isinstance(a, dict) else a) or d.get("uploader") or "").strip(),
-            "duration": round(dur / 1000) if api and dur > 1000 else int(dur),
+    d = (d.get("data") or d); d = d.get("result") or d
+    a = d.get("author")
+    dur = d.get("duration") or d.get("duration_ms") or (d.get("video") or {}).get("duration") or (d.get("media") or {}).get("duration") or 0
+    media = next((u for k in ("media", "video", "nwm_video_url", "video_url", "audio") if (u := _url(d.get(k)))), None)
+    author = ((a.get("nickname") or a.get("display_name") or a.get("name") or a.get("unique_id")) if isinstance(a, dict) else a) or d.get("uploader") or ""
+    return {"id": str(d.get("aweme_id") or d.get("id") or ""), "title": (d.get("caption") or d.get("desc") or d.get("title") or "").strip(),
+            "author": str(author).strip(), "duration": round(dur / 1000) if api and dur > 1000 else int(dur),
             "media": media, "text": (d.get("transcript") or d.get("subtitle") or "").strip()}
 
 def _ytdlp(url: str, tmp: str | None = None) -> tuple[dict, Path | None]:
@@ -45,7 +52,7 @@ async def fetch_douyin(url: str, preview: bool, client: httpx.AsyncClient, trans
     with tempfile.TemporaryDirectory(prefix="clip_douyin_") as tmp:
         if api:
             has_path = bool(urlsplit(api).path.strip("/"))
-            endpoint = api if has_path else f"{api}{'/api/v1/platforms/douyin/parse' if token else '/api/hybrid/video_data'}"
+            endpoint = api if has_path else f"{api}{'/api/v1/douyin/video' if token else '/api/hybrid/video_data'}"
             params = {"url": url, "minimal": "false"} if "/api/hybrid/" in endpoint else {"url": url, "wait": "15"}
             headers = {"Authorization": f"Bearer {token}"} if token else None
             r = await client.get(endpoint, params=params, headers=headers, timeout=30)
