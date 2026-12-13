@@ -41,7 +41,7 @@ class FakeClient:
 
     async def get(self, url, **kw):
         self.urls.append((str(url), kw))
-        if "/api/hybrid/video_data" in str(url):
+        if "/api/hybrid/video_data" in str(url) or "/api/v1/" in str(url):
             return FakeResp(payload=self.payload)
         return FakeResp(content=self.media)
 
@@ -163,6 +163,27 @@ def test_source_key_falls_back_to_url_sha1() -> None:
     assert out["source_key"] == f"douyin:{hashlib.sha1(VIDEO.encode()).hexdigest()[:12]}"
 
 
+def test_dtk_v5_and_custom_path() -> None:
+    v5_payload = {"data": {"result": {"id": "8888", "title": "v5标题", "author": "v5作者", "duration": 20, "nwm_video_url": "https://media.example/v5.mp4"}}}
+    client = FakeClient(v5_payload)
+    with tempfile.TemporaryDirectory() as cache, \
+         patch.dict("os.environ", {"DTK_API_URL": "http://dtk.local:8000", "DTK_API_KEY": "dtk_secret"}), \
+         patch.object(fetch, "CACHE_DIR", Path(cache)):
+        out = run(douyin.fetch_douyin(VIDEO, True, client))
+    assert out["source_key"] == "douyin:8888" and out["title"] == "v5标题" and out["author"] == "v5作者"
+    url, kw = client.urls[0]
+    assert url == "http://dtk.local:8000/api/v1/platforms/douyin/parse"
+    assert kw["params"] == {"url": VIDEO, "wait": "15"}
+    assert kw["headers"] == {"Authorization": "Bearer dtk_secret"}
+
+    client2 = FakeClient(v5_payload)
+    with tempfile.TemporaryDirectory() as cache, \
+         patch.dict("os.environ", {"DTK_API_URL": "http://dtk.local:8000/api/v1/custom/parse", "DTK_API_KEY": ""}), \
+         patch.object(fetch, "CACHE_DIR", Path(cache)):
+        run(douyin.fetch_douyin(VIDEO, True, client2))
+    assert client2.urls[0][0] == "http://dtk.local:8000/api/v1/custom/parse"
+
+
 if __name__ == "__main__":
     test_is_douyin()
     test_dtk_preview()
@@ -171,4 +192,5 @@ if __name__ == "__main__":
     test_fallback_without_dtk()
     test_cache_hit_skips_media()
     test_source_key_falls_back_to_url_sha1()
+    test_dtk_v5_and_custom_path()
     print("ALL TESTS PASSED")

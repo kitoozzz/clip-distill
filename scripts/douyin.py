@@ -19,12 +19,14 @@ def is_douyin(url: str) -> bool:
 
 def _pick(d: dict, api: bool = False) -> dict:
     d = d.get("data") or d
+    d = d.get("result") or d
     a, dur = d.get("author"), d.get("duration") or 0
     plays = ((d.get("video") or {}).get("play_addr") or {}).get("url_list") or []
+    media = plays[0] if plays else (d.get("nwm_video_url") or d.get("video_url"))
     return {"id": str(d.get("aweme_id") or d.get("id") or ""), "title": (d.get("desc") or d.get("title") or "").strip(),
             "author": ((a.get("nickname") if isinstance(a, dict) else a) or d.get("uploader") or "").strip(),
             "duration": round(dur / 1000) if api and dur > 1000 else int(dur),
-            "media": plays[0] if plays else None, "text": (d.get("transcript") or d.get("subtitle") or "").strip()}
+            "media": media, "text": (d.get("transcript") or d.get("subtitle") or "").strip()}
 
 def _ytdlp(url: str, tmp: str | None = None) -> tuple[dict, Path | None]:
     opts = {"quiet": True, "no_warnings": True, "skip_download": tmp is None}
@@ -39,10 +41,14 @@ def _ytdlp(url: str, tmp: str | None = None) -> tuple[dict, Path | None]:
 
 async def fetch_douyin(url: str, preview: bool, client: httpx.AsyncClient, transcribe_fn=None) -> dict:
     load_dotenv(ROOT / ".env")
-    api = os.getenv("DTK_API_URL", "").strip().rstrip("/")
+    api, token = os.getenv("DTK_API_URL", "").strip().rstrip("/"), os.getenv("DTK_API_KEY", "").strip()
     with tempfile.TemporaryDirectory(prefix="clip_douyin_") as tmp:
         if api:
-            r = await client.get(f"{api}/api/hybrid/video_data", params={"url": url, "minimal": "false"}, timeout=30)
+            has_path = bool(urlsplit(api).path.strip("/"))
+            endpoint = api if has_path else f"{api}{'/api/v1/platforms/douyin/parse' if token else '/api/hybrid/video_data'}"
+            params = {"url": url, "minimal": "false"} if "/api/hybrid/" in endpoint else {"url": url, "wait": "15"}
+            headers = {"Authorization": f"Bearer {token}"} if token else None
+            r = await client.get(endpoint, params=params, headers=headers, timeout=30)
             r.raise_for_status()
             info, media = _pick(r.json(), True), None
         else:

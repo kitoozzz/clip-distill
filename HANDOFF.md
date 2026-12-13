@@ -1,9 +1,9 @@
 # AI 技术交接现场（每次覆盖重写，<= 40 行）
 
 ## 最近一次变更与实测证据
-- 验收并合并 3 个并发开发模块：`scripts/siyuan_push.py`（69 行）、`scripts/douyin.py`（65 行）、`scripts/batch.py`（85 行），并完成 `scripts/fetch.py`（271 行）抖音延迟导入联调与控行。
-- 核心代码总量：`scripts/` 共 4 个文件合计 **490 行**（<= 500 行红线）。
-- 全量自检通过：`test_fetch`、`test_siyuan_push`、`test_douyin`、`test_batch` 与 500 行核验 5/5 PASS（918ms）。
+- 升级 `scripts/douyin.py`（71 行）与 `.env.example`：新增 `DTK_API_KEY` 支持，兼容 DTK v5（`/api/v1/platforms/douyin/parse?wait=15` + Bearer 鉴权）、自定义完整路径及原 v4 路径。
+- 核心代码总量：`scripts/` 共 4 个文件合计 **496 行**（<= 500 行红线）。
+- 全量自检通过：`test_fetch`、`test_siyuan_push`、`test_douyin`（含 v5 与自定义路径单测）、`test_batch` 与 500 行核验 5/5 PASS。
 
 ## 当前活跃约束与技术坑
 - 旧仓库位于 `d:\AI_Workspace\知识库\knowledge-pipeline`，仅作只读参考，禁止修改。
