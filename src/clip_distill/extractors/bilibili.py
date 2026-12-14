@@ -23,11 +23,24 @@ from .base import (
     extract_info_async,
     parse_subtitle_text,
     pick_subtitle_url,
-    transcribe_media,
+    transcribe_media_with_meta,
 )
 
 AUDIO_ONLY_NOTE = "仅获取字幕/音频，未分析视频画面"
 PREVIEW_CHARS = 300
+
+
+async def transcribe_media(
+    media_path: Path,
+    settings: Settings,
+    client: httpx.AsyncClient,
+    *,
+    free_only: bool,
+) -> tuple[str, str]:
+    """M1 兼容入口：老测试按这个名字打补丁，内部转发到带付费信息的版本。"""
+    return await transcribe_media_with_meta(
+        media_path, settings, client, free_only=free_only
+    )
 
 
 def _page_of(url: str) -> int:
@@ -103,6 +116,7 @@ class BilibiliExtractor:
             )
 
         text = ""
+        paid_service_used = ""
         if subtitle_url := pick_subtitle_url(info):
             try:
                 response = await client.get(subtitle_url, timeout=15)
@@ -114,7 +128,7 @@ class BilibiliExtractor:
         if not text:
             with tempfile.TemporaryDirectory(prefix="clip_bili_") as tmp:
                 media = await download_media_async(target, opts, Path(tmp))
-                text = await transcribe_media(
+                text, paid_service_used = await transcribe_media(
                     media, settings, client, free_only=free_only
                 )
 
@@ -131,4 +145,5 @@ class BilibiliExtractor:
             coverage="audio_only",
             text=text,
             missing_reason=AUDIO_ONLY_NOTE,
+            paid_service_used=paid_service_used,
         )

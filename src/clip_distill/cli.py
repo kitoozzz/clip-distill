@@ -1,4 +1,4 @@
-"""clip-distill 命令行入口：doctor / fetch / push。
+"""clip-distill 命令行入口：doctor / fetch / push / estimate / distill。
 
 默认输出给人看，--json 输出机器可读结构，供任何 AI Agent 直接解析。
 """
@@ -15,16 +15,34 @@ from pathlib import Path
 from typing import Any
 
 from clip_distill.config import Settings, load_settings
+from clip_distill.distill import (
+    DEFAULT_MAX_CHARS,
+    distill_markdown,
+    estimate_targets,
+)
 from clip_distill.doctor import format_doctor_report, run_doctor
 from clip_distill.errors import ClipError
 from clip_distill.extractors import extract_one
 from clip_distill.models import ExtractResult
-from clip_distill.sinks.markdown import build_prompt_bundle, save_raw_markdown
+from clip_distill.sinks.markdown import (
+    build_prompt_bundle,
+    save_raw_markdown,
+    validate_note,
+)
 from clip_distill.sinks.siyuan import push_markdown
 
 PAID_SETTING_FIELDS = ("asr_api_key", "llm_api_key")
 TEMPLATES = ("tutorial", "analysis", "article")
+OVERFLOW_CHOICES = ("error", "save-raw", "chunk")
 FETCH_CONCURRENCY = 4
+
+# estimate 的四档去向，顺序即人类输出的打印顺序，与 distill 的汇总字段同名
+ESTIMATE_BUCKETS = (
+    ("cached_free", "已有缓存（免费）"),
+    ("free_direct", "可直接抓取（免费）"),
+    ("may_need_paid", "可能需付费转录"),
+    ("unknown", "无法识别"),
+)
 
 
 def _configure_stdout() -> None:
@@ -123,6 +141,10 @@ def _print_fetch_human(items: list[dict[str, Any]]) -> None:
                 print(f"    {label}: {item[key]}")
         if item.get("cached"):
             print("    命中缓存: 是")
+        if item.get("paid_service_used"):
+            print(f"    付费服务: {item['paid_service_used']}")
+        if item.get("missing_reason"):
+            print(f"    覆盖说明: {item['missing_reason']}")
         body = str(item.get("text") or item.get("description") or "")
         if body:
             preview = body if len(body) <= 300 else body[:300] + " ..."
@@ -231,6 +253,130 @@ def cmd_push(args: argparse.Namespace) -> int:
     return 0
 
 
+def _estimate_counts(payload: Mapping[str, Any]) -> dict[str, int]:
+    """按 detect 层给的 summary 汇总四档数量，缺项按 0 处理。"""
+    summary = payload.get("summary")
+    if not isinstance(summary, Mapping):
+        summary = {}
+    return {bucket: int(summary.get(bucket) or 0) for bucket, _ in ESTIMATE_BUCKETS}
+
+
+def _privacy_text(payload: Mapping[str, Any]) -> str:
+    """把 data_destination 里的服务地址摊平成一句人类能读的去向说明。"""
+    destination = payload.get("data_destination")
+    if isinstance(destination, Mapping):
+        parts = [f"{key}: {value}" for key, value in destination.items() if value]
+        if parts:
+            return "；".join(parts)
+    return "本地判重与抓取，不上传任何内容"
+
+
+def _print_estimate_human(payload: Mapping[str, Any]) -> None:
+    counts = _estimate_counts(payload)
+    total = int(payload.get("total") or sum(counts.values()))
+    print(f"共 {total} 个目标，去向如下：")
+    for bucket, label in ESTIMATE_BUCKETS:
+        print(f"  {label}: {counts[bucket]}")
+    print(f"隐私去向: {_privacy_text(payload)}")
+    pricing = str(payload.get("pricing_note") or "").strip()
+    print(f"估价说明: {pricing or '前两档免费，后两档需你同意后才会花钱'}")
+
+
+def cmd_estimate(args: argparse.Namespace) -> int:
+    as_json = bool(getattr(args, "json", False))
+    try:
+        settings = load_settings()
+        payload = estimate_targets(list(args.targets), settings)
+    except ClipError as err:
+        return _report_error(err, as_json)
+
+    data = _as_dict(payload)
+    if as_json:
+        print(json.dumps(data, ensure_ascii=False, indent=2, default=str))
+    else:
+        _print_estimate_human(data)
+    return 0
+
+
+def cmd_distill(args: argparse.Namespace) -> int:
+    as_json = bool(getattr(args, "json", False))
+    md_path = Path(args.md_path).expanduser()
+    if not md_path.is_file():
+        message = f"本地文件不存在：{md_path}"
+        if as_json:
+            payload = {"ok": False, "error_code": "E_DISTILL_LOCAL_FILE", "message": message}
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+        else:
+            print(message, file=sys.stderr)
+        return 1
+
+    try:
+        settings = load_settings()
+        if args.free:
+            settings = _free_settings(settings)
+        raw = asyncio.run(
+            distill_markdown(
+                md_path,
+                settings,
+                template_name=args.template,
+                on_overflow=args.overflow,
+                free_only=args.free,
+            )
+        )
+    except ClipError as err:
+        return _report_error(err, as_json)
+    except (ValueError, OSError) as err:
+        message = f"提炼失败：{err}"
+        if as_json:
+            payload = {"ok": False, "error_code": "E_DISTILL_FAILED", "message": message}
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+        else:
+            print(message, file=sys.stderr)
+            print(f"原文安全：{md_path}（内容未被改动，修好后重跑即可）", file=sys.stderr)
+        return 1
+
+    data = _as_dict(raw)
+    note_path = Path(str(data.get("saved_path") or md_path))
+    try:
+        note_text = note_path.read_text(encoding="utf-8")
+    except OSError:
+        note_text = ""
+    warnings = validate_note(note_text)
+    data["warnings"] = warnings
+    data["md_path"] = str(md_path)
+    ok = bool(data.get("ok", True))
+
+    if as_json:
+        payload: dict[str, Any] = {
+            "mode": "free" if args.free else "auto",
+            "template": args.template,
+            "overflow": args.overflow,
+            "max_chars": DEFAULT_MAX_CHARS,
+        }
+        payload.update(data)
+        payload["warnings"] = warnings
+        print(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
+        return 0 if ok else 1
+
+    if not ok:
+        print(f"提炼失败，原文未改动：{note_path}")
+        print(f"原因：{data.get('error') or '大模型调用未成功'}")
+        return 1
+    print(f"已提炼并写回：{note_path}")
+    print(f"模式：{data.get('mode') or 'distilled'}（模板 {args.template}，超长处理 {args.overflow}）")
+    if args.free:
+        print("本次零费用：--free 已清空付费密钥")
+    if data.get("paid_service_used"):
+        print(f"付费服务: {data['paid_service_used']}")
+    if warnings:
+        print("质量提醒：")
+        for warning in warnings:
+            print(f"  - {warning}")
+    else:
+        print("质量校验通过：来源字段齐全，覆盖说明完整")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--json", action="store_true", default=False, help="输出机器可读 JSON")
@@ -267,6 +413,29 @@ def build_parser() -> argparse.ArgumentParser:
     push = sub.add_parser("push", parents=[common], help="把本地 Markdown 推送到思源笔记")
     push.add_argument("md_path", help="要推送的 Markdown 文件")
     push.add_argument("--dir", default="", metavar="SUBDIR", help="思源里的目标目录")
+
+    estimate = sub.add_parser(
+        "estimate", parents=[common], help="联网前先算账：判重、抓取与转录的费用预览"
+    )
+    estimate.add_argument("targets", nargs="+", help="URL 或本地音视频路径")
+
+    distill = sub.add_parser(
+        "distill", parents=[common], help="对已落盘的原文重新提炼，不重新抓取和转录"
+    )
+    distill.add_argument("md_path", help="已落盘的原文 Markdown 文件")
+    distill.add_argument(
+        "--template",
+        choices=TEMPLATES,
+        default="article",
+        help="提炼模板：tutorial / analysis / article，默认 article",
+    )
+    distill.add_argument(
+        "--overflow",
+        choices=OVERFLOW_CHOICES,
+        default="error",
+        help="原文超过长度上限时的处理：error 报错 / save-raw 存原文 / chunk 分段",
+    )
+    distill.add_argument("--free", action="store_true", help="硬闸：清空付费密钥，绝不调用付费 LLM")
     return parser
 
 
@@ -279,6 +448,10 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_fetch(args)
     if command == "push":
         return cmd_push(args)
+    if command == "estimate":
+        return cmd_estimate(args)
+    if command == "distill":
+        return cmd_distill(args)
     return cmd_doctor(args)
 
 

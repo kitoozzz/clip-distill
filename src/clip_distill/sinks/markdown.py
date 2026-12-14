@@ -13,6 +13,11 @@ from clip_distill.models import ExtractResult
 DEFAULT_TITLE = "未命名"
 DEFAULT_TEMPLATE_NAME = "article"
 
+# validate_note 的核对口径：必填来源字段、覆盖说明关键词、正文占位文字
+REQUIRED_NOTE_FIELDS = ("title", "source_key", "source_url", "platform", "coverage")
+COVERAGE_NOTICE_KEYWORDS = ("覆盖说明", "覆盖缺口")
+EMPTY_BODY_MARKER = "（原文为空）"
+
 # 文件名只转全角，不删字符：既能跨平台落盘，也不丢标题信息。
 _FILENAME_TRANSLATION = str.maketrans(
     {
@@ -64,6 +69,36 @@ def split_front_matter(text: str) -> tuple[dict[str, Any], str]:
     return (meta if isinstance(meta, dict) else {}), match.group(2)
 
 
+def validate_note(md_text: str) -> list[str]:
+    """轻量核对一篇笔记：来源字段齐全、覆盖缺口有交代、正文不是占位文字。
+
+    返回警告列表，空列表表示没发现问题；只做静态检查，不联网、不调模型。
+    """
+    warnings: list[str] = []
+    meta, body = split_front_matter(md_text or "")
+    if not meta:
+        warnings.append("未找到 YAML Frontmatter，来源信息无法核对")
+    for field in REQUIRED_NOTE_FIELDS:
+        if not str(meta.get(field) or "").strip():
+            warnings.append(f"缺少必填字段：{field}")
+
+    coverage = str(meta.get("coverage") or "").strip()
+    if (
+        coverage
+        and coverage != "full"
+        and not any(word in body for word in COVERAGE_NOTICE_KEYWORDS)
+    ):
+        warnings.append(
+            f"coverage 为 {coverage}，正文缺少覆盖说明"
+            "（需写明「覆盖说明」或「覆盖缺口」）"
+        )
+
+    stripped = body.strip()
+    if not stripped or stripped == EMPTY_BODY_MARKER:
+        warnings.append("正文为空或只有占位文字，这篇笔记没有可用内容")
+    return warnings
+
+
 def _coverage_notice(result: ExtractResult) -> str:
     coverage = str(getattr(result, "coverage", "full") or "full")
     partial = bool(getattr(result, "partial", False))
@@ -113,7 +148,7 @@ def save_raw_markdown(result: ExtractResult, output_dir: Path) -> Path:
     body = (
         str(getattr(result, "text", "") or "")
         or str(getattr(result, "description", "") or "")
-    ).strip() or "（原文为空）"
+    ).strip() or EMPTY_BODY_MARKER
 
     path.write_text(
         f"---\n{front_matter}---\n\n{_coverage_notice(result)}{body}\n",
@@ -179,5 +214,5 @@ def build_prompt_bundle(
     ]
     if notice:
         lines.extend(["", notice.rstrip()])
-    lines.extend(["", "## 原文", text or "（原文为空）", ""])
+    lines.extend(["", "## 原文", text or EMPTY_BODY_MARKER, ""])
     return "\n".join(lines)

@@ -20,7 +20,7 @@ from .base import (
     cache_dir,
     download_media_async,
     extract_info_async,
-    transcribe_media,
+    transcribe_media_with_meta,
 )
 
 DOMAINS = ("douyin.com", "iesdouyin.com", "v.douyin.com")
@@ -278,6 +278,7 @@ class DouyinExtractor:
             )
 
         text = str(info.get("text") or "").strip()
+        paid_service_used = ""  # 接口自带字幕/文案，全程不花钱
         with tempfile.TemporaryDirectory(prefix="clip_douyin_") as tmp:
             if not text:
                 if info.get("media"):
@@ -289,7 +290,7 @@ class DouyinExtractor:
                         media_path = await download_media_async(target, opts, Path(tmp))
                     except ClipError as err:
                         raise _as_douyin_error(err) from err
-                text = await transcribe_media(
+                text, paid_service_used = await transcribe_media_with_meta(
                     media_path, settings, client, free_only=free_only
                 )
 
@@ -306,4 +307,5 @@ class DouyinExtractor:
             coverage="audio_only",
             text=text,
             missing_reason=AUDIO_ONLY_NOTE,
+            paid_service_used=paid_service_used,
         )

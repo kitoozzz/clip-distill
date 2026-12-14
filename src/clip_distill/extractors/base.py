@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
+from urllib.parse import urlsplit
 
 import httpx
 import yt_dlp
@@ -217,21 +218,24 @@ def pick_subtitle_url(info: dict[str, Any]) -> str | None:
     return None
 
 
-async def transcribe_media(
+async def transcribe_media_with_meta(
     media_path: Path,
     settings: Settings,
     client: httpx.AsyncClient,
     *,
     free_only: bool,
-) -> str:
+) -> tuple[str, str]:
     """32kbps / 16kHz / 单声道切分（300s）后并发上传 ASR。
+
+    返回 `(文本, 用掉的付费服务)`：命中音频 SHA-256 缓存时第二项为空串（不花钱），
+    真正调用云端 ASR 时形如 `asr:api.siliconflow.cn`，供上层如实记账。
 
     顺序是刻意的：先查音频 SHA-256 缓存，命中就不花一分钱，`--free` 下也照样能用。
     """
     digest = hash_file_sha256(media_path)
     cached = read_audio_cache(cache_dir(settings), digest)
     if cached:
-        return cached
+        return cached, ""
 
     if free_only:
         raise ClipError(
@@ -256,6 +260,7 @@ async def transcribe_media(
         )
 
     base = str(getattr(settings, "asr_api_base", "") or DEFAULT_ASR_BASE).rstrip("/")
+    paid_service_used = f"asr:{urlsplit(base).hostname or base}"
     model = str(getattr(settings, "asr_model", "") or DEFAULT_ASR_MODEL)
     concurrency = max(1, int(getattr(settings, "asr_concurrency", 4) or 4))
     semaphore = asyncio.Semaphore(concurrency)
@@ -323,4 +328,18 @@ async def transcribe_media(
     text = "\n".join(part for part in parts if part).strip()
     if text:
         write_audio_cache(cache_dir(settings), digest, text)
+    return text, paid_service_used
+
+
+async def transcribe_media(
+    media_path: Path,
+    settings: Settings,
+    client: httpx.AsyncClient,
+    *,
+    free_only: bool,
+) -> str:
+    """M1 兼容入口：只要文本，付费信息由 `transcribe_media_with_meta` 提供。"""
+    text, _ = await transcribe_media_with_meta(
+        media_path, settings, client, free_only=free_only
+    )
     return text

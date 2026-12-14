@@ -1,14 +1,17 @@
 """本地纯文本缓存。
 
-两套 key 并存、互不干扰：
+三套 key 并存、互不干扰：
 - 按来源标识（`source_key`）缓存已采集原文；
-- 按音频文件 SHA-256 缓存转录结果，换标题、换路径都不重复花钱。
+- 按音频文件 SHA-256 缓存转录结果，换标题、换路径都不重复花钱；
+- 按来源标识缓存标题、作者等元信息，命中缓存时标题不会退化成占位名。
 """
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from pathlib import Path
+from typing import Any
 
 _UNSAFE_CHARS = re.compile(r"[^A-Za-z0-9._-]+")
 
@@ -42,6 +45,29 @@ def read_text_cache(cache_dir: Path, key: str) -> str | None:
 def write_text_cache(cache_dir: Path, key: str, text: str) -> Path:
     """写入缓存正文，返回落盘路径。"""
     return _write(Path(cache_dir) / f"{_safe_key(key)}.txt", text)
+
+
+def read_meta_cache(cache_dir: Path, key: str) -> dict[str, Any] | None:
+    """读取元信息缓存；文件缺失、损坏或不是 JSON 对象时一律返回 None，不抛异常。"""
+    path = Path(cache_dir) / f"{_safe_key(key)}.meta.json"
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def write_meta_cache(cache_dir: Path, key: str, meta: dict[str, Any]) -> Path:
+    """写入 `{safe_key}.meta.json`，返回落盘路径。"""
+    path = Path(cache_dir) / f"{_safe_key(key)}.meta.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(meta, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    return path
 
 
 def hash_file_sha256(path: Path) -> str:

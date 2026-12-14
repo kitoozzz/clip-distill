@@ -8,7 +8,12 @@ from urllib.parse import urlsplit
 import httpx
 import trafilatura
 
-from clip_distill.cache import read_text_cache, write_text_cache
+from clip_distill.cache import (
+    read_meta_cache,
+    read_text_cache,
+    write_meta_cache,
+    write_text_cache,
+)
 from clip_distill.config import Settings
 from clip_distill.errors import E_NO_MEDIA, E_WECHAT_BLOCKED, ClipError
 from clip_distill.models import ExtractResult
@@ -114,16 +119,19 @@ class WebExtractor:
         cdir = cache_dir(settings)
 
         if not preview and (cached := read_text_cache(cdir, source_key)):
+            # 老纯文本缓存没有 `.meta.json`，标题与作者只能降级为空串，正文照旧可用。
+            meta = read_meta_cache(cdir, source_key) or {}
             return ExtractResult(
                 source_key=source_key,
-                url=url,
-                title="",
-                author="",
+                url=str(meta.get("url") or url),
+                title=str(meta.get("title") or ""),
+                author=str(meta.get("author") or ""),
                 platform=platform,
                 content_type="article",
                 coverage="full",
                 text=cached,
                 cached=True,
+                missing_reason=str(meta.get("missing_reason") or ""),
             )
 
         try:
@@ -168,4 +176,15 @@ class WebExtractor:
             )
 
         write_text_cache(cdir, source_key, text)
+        write_meta_cache(
+            cdir,
+            source_key,
+            {
+                "title": title,
+                "author": author,
+                "url": fields["url"],
+                "coverage": "full",
+                "missing_reason": "",
+            },
+        )
         return ExtractResult(**fields, coverage="full", text=text)

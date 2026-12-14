@@ -14,7 +14,16 @@ from .markdown import sanitize_title, split_front_matter
 SOURCE_KEY_ATTR = "custom-source-key"
 DEFAULT_BASE_URL = "http://127.0.0.1:6806"
 
-__all__ = ["SOURCE_KEY_ATTR", "push_markdown"]
+# 进程内幂等缓存：思源 SQL 索引有几秒延迟，同一次批处理里刚建好的文档还查不到，
+# 靠内存里的已推集合挡住重复建文。只活在当前进程，重启后重新以思源为准。
+_SESSION_PUSHED_KEYS: set[str] = set()
+
+__all__ = ["SOURCE_KEY_ATTR", "push_markdown", "reset_session_cache"]
+
+
+def reset_session_cache() -> None:
+    """清空进程内幂等缓存，测试或长驻进程需要重新核对思源时调用。"""
+    _SESSION_PUSHED_KEYS.clear()
 
 
 def _call(
@@ -37,6 +46,8 @@ def push_markdown(md_path: Path, settings: Settings, sub_dir: str = "") -> str:
     source_key = str(meta.get("source_key") or "").strip()
     if not source_key:
         raise ValueError(f"Markdown 顶部 YAML 缺少 source_key: {md_path}")
+    if source_key in _SESSION_PUSHED_KEYS:
+        return "skipped"
 
     base = str(getattr(settings, "siyuan_api_url", "") or DEFAULT_BASE_URL).rstrip("/")
     token = str(getattr(settings, "siyuan_token", "") or "").strip()
@@ -85,4 +96,5 @@ def push_markdown(md_path: Path, settings: Settings, sub_dir: str = "") -> str:
             "确认思源已启动且 token/笔记本 ID 有效后重试；本地 Markdown 已安全保存",
             saved_artifacts=[str(md_path)],
         ) from err
+    _SESSION_PUSHED_KEYS.add(source_key)
     return str(doc_id)
