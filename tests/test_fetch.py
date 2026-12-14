@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-import fetch  # noqa: E402
+import fetch
 
 
 def test_url_detection() -> None:

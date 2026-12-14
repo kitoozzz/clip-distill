@@ -11,7 +11,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-import siyuan_push  # noqa: E402
+import siyuan_push
 
 HEADER = "---\nsource_key: bili:BV1xx411c7mD\ntitle: 测试标题\n---\n"
 
@@ -54,10 +54,9 @@ def env(**values: str):
 
 
 def write_md(text: str) -> Path:
-    tmp = tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8")
-    with tmp:
+    with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as tmp:
         tmp.write(text)
-    return Path(tmp.name)
+        return Path(tmp.name)
 
 
 def test_skip_existing() -> None:

@@ -11,7 +11,8 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-import douyin, fetch  # noqa: E402
+import douyin
+import fetch
 
 VIDEO = "https://www.douyin.com/video/7312345678901234567"
 KEY = "douyin:7312345678901234567"

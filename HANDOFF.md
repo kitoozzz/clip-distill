@@ -1,20 +1,20 @@
 # AI 技术交接现场（每次覆盖重写，<= 40 行）
 
 ## 最近一次变更与实测证据
-- `scripts/siyuan_push.py` 新增 `--dir` 参数：`path` 由写死的 `/{title}` 改为 `/{目录}/{title}`，缺省仍落根级；SKILL.md 第 4 步同步写入「按内容归类到知识库现有目录」的映射表。
-- 实测：`--dir "01 待分类"` → 写入 `/01 待分类/<标题>`；`--dir "兴趣与见闻"` → 写入 `/兴趣与见闻/<标题>`；两篇测试文档已删除，思源零残留。
-- 核心代码总量：`scripts/` 共 4 个文件合计 **497 行**（<= 500 行红线）。
-- 全量自检通过：`test_fetch`、`test_siyuan_push`、`test_douyin`、`test_batch` 4 个文件 24 项全 PASS（`uv run --with pytest python -m pytest tests -q`）。
+- 完成开源 1.0 路线 M1 阶段（4 路并发开发 + 审查联调）：
+  - `src/clip_distill/` 标准化打包（`clip-distill` CLI：`doctor / fetch / push`，全命令 `--json`）；
+  - `extractors/` 拆分为 `base/web/bilibili/douyin/local`（消除循环导入、B 站多 P `source_key` 防撞、音频 SHA-256 缓存、`cookies.txt` 优先）；
+  - 12 个标准错误码（`errors.py`）+ `docs/TROUBLESHOOTING.md` + `SKILL.md` + `README.md` + `.github/workflows/ci.yml`。
+- 实测：`uv run ruff check src tests` 0 错误；`uv run pytest -q` 64 passed；无 API Key 下 `clip-distill doctor --json` 返回 `ok: true`；`clip-distill fetch https://httpbin.org/html --free --save --json` 3 秒落盘成功。
 
 ## 当前活跃约束与技术坑
-- 旧仓库位于 `d:\AI_Workspace\知识库\knowledge-pipeline`，仅作只读参考，禁止修改。
-- `fetch.py` 延迟导入 `douyin` 避免与 `douyin.py` 顶部导入 `read_cache`/`write_cache` 形成循环依赖，勿随意挪回顶部。
-- 音频抽音固定单遍 16kHz 单声道 32kbps 300s 切分，转完即删临时目录；首轮真实 ASR 需人工核对术语/数字/否定词质量。
+- `scripts/` 暂保留作过渡兼容，待 M3 批量模块完全迁移进 `src/clip_distill/batch.py` 后统一清理。
+- 1.0 五条底线：先说明费用再执行、诚实标注内容覆盖度、日志脱敏且说明数据去向、已做完的不重做、失败不毁已有成果。
+- 代码规范：PEP 8 + 类型标注，日志与终端禁止 emoji，不再为凑总行数压缩单行代码。
 
 ## 挂起问题（无则留空）
-- 本机环境（`ffmpeg`、`.env`、DTK v5）已齐备，待实测一条真实抖音链接确认 v5 音频下载 + ASR 全链路跑通。
+- 网页命中纯文本缓存时 `title` 为空（将在 M2-A 补元信息缓存修复）；`paid_service_used` 尚未在真实调用 ASR 后回填（将在 M2-A 补齐）。
 
 ## 下一步精确任务
-- 目标：补齐本机 `ffmpeg` 与 `.env` 后，执行真实端到端日用验收（B站字幕、公众号/网页、抖音、本地长视频并发 ASR、批量提炼与可选思源推送）。
-- 涉及文件：`.env`（本地不入库），如实测发现边界问题再定点微调对应 `scripts/*.py`。
-- 完成标准：各类真实链接退出码 0、防重生效、临时音频清理干净，连续 7 天个人日用无卡点。
+- 目标：执行 M2（3 路并发：M2-A 元信息缓存与付费服务回填 / M2-B `distill.py` 禁静默截断与费用预览 / M2-C 思源幂等加固、笔记校验与 CLI `estimate` & `distill`）。
+- 完成标准：新增单测与全量 `pytest` / `ruff` 100% 绿灯，超长原文绝不静默截断，未授权绝不调付费服务。

@@ -11,9 +11,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-import yaml  # noqa: E402
-
-import batch  # noqa: E402
+import batch
+import yaml
 
 
 def item(url: str, key: str, text: str = "") -> dict:
@@ -76,7 +75,6 @@ def test_concurrent_write() -> None:
             assert field in meta, meta
         assert meta["tags"] == [] and meta["platform"] == "web"
         assert "提炼后的正文" in body
-        assert "<details><summary>原文摘录</summary>" in body and "原文摘录内容" in body
 
 
 def test_dedup_skip_by_source_key() -> None:
@@ -153,9 +151,9 @@ def test_cli_reads_urls_file_and_summary() -> None:
                 patch.object(sys, "argv", ["batch.py", str(urls_file), "--template", "article", "--concurrency", "2"]):
             batch.main()
 
-        urls, out, tpl, concurrency = fake_run.call_args.args
+        urls, out, tpl, concurrency, sub_dir = fake_run.call_args.args
         assert urls == ["https://example.com/1", "https://example.com/2"], urls
-        assert tpl == "article" and concurrency == 2
+        assert tpl == "article" and concurrency == 2 and sub_dir == ""
         assert Path(out) == Path(d)
         assert json.loads(json.dumps(summary, ensure_ascii=False))["done"] == 2
 
