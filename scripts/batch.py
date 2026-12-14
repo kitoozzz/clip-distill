@@ -48,6 +48,11 @@ async def work(url: str, out: Path, tpl: str, sem, client, keys: set[str], sub_d
         keys.add(sk)
         raw = (data.get("text") or "").strip() or "（未获取到正文）"
         clean_title = re.sub(r"\s*[#＃][^\s#＃]*", "", (data.get("title") or "").strip()).strip()
+        # 思源把 / 当目录分隔符，标题里的斜杠必须换成全角
+        clean_title = clean_title.replace("/", "／").replace("\\", "＼")
+        if len(clean_title) > 30:  # 抖音标题常带整段简介，截到第一处断句
+            cut = re.split(r"[｜|：:；;！!？?]", clean_title[:30])[0]
+            clean_title = (cut if len(cut) >= 8 else clean_title[:30]).strip()
         meta = {**data, "title": clean_title or (data.get("title") or sk).strip()}
         body = await refine(client, tpl, meta, raw)
         fm = {"title": meta["title"], "source_key": sk, "source_url": meta["url"], "author": meta["author"], "platform": meta["platform"],

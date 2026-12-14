@@ -42,7 +42,8 @@ def push_markdown(md_path: Path, sub_dir: str = "") -> str:
     source_key = str(meta.get("source_key") or "").strip()
     if not source_key:
         raise RuntimeError(f"Markdown 顶部 YAML 缺少 source_key: {md_path}")
-    title = str(meta.get("title") or Path(md_path).stem).strip()
+    # 思源把 / 当目录分隔符：标题里的斜杠一律转全角，避免意外建出多级目录
+    title = str(meta.get("title") or Path(md_path).stem).strip().replace("/", "／").replace("\\", "＼")
     base, token, notebook = load_config()
     stmt = "SELECT root_id FROM attributes WHERE name='{}' AND value='{}' LIMIT 1".format(
         ATTR, source_key.replace("'", "''"))

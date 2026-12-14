@@ -1,7 +1,7 @@
 """抖音采集：优先 Douyin_TikTok_Download_API（DTK_API_URL），未配置时降级 yt-dlp。"""
 from __future__ import annotations
 
-import asyncio, hashlib, os, tempfile
+import asyncio, hashlib, os, sys, tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -12,6 +12,11 @@ from fetch import read_cache, write_cache
 
 ROOT = Path(__file__).resolve().parents[1]
 DOMAINS = ("douyin.com", "iesdouyin.com", "v.douyin.com")
+# 抖音 CDN 防盗链：不带 UA/Referer 直接 403
+DL_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "Referer": "https://www.douyin.com/",
+}
 
 def is_douyin(url: str) -> bool:
     host = (urlsplit(url).hostname or "").lower()
@@ -58,6 +63,11 @@ async def fetch_douyin(url: str, preview: bool, client: httpx.AsyncClient, trans
             r = await client.get(endpoint, params=params, headers=headers, timeout=30)
             r.raise_for_status()
             info, media = _pick(r.json(), True), None
+            if not (info["text"] or info["media"]):  # DTK 偶发返回空媒体 → 用 yt-dlp 兜底
+                try:
+                    info, media = await asyncio.to_thread(_ytdlp, url, None if preview else tmp)
+                except Exception as err:
+                    print(f"[warn] DTK 无媒体且 yt-dlp 兜底失败：{err}", file=sys.stderr)
         else:
             info, media = await asyncio.to_thread(_ytdlp, url, None if preview else tmp)
         key = f"douyin:{info['id'] or hashlib.sha1(url.encode()).hexdigest()[:12]}"
@@ -68,7 +78,7 @@ async def fetch_douyin(url: str, preview: bool, client: httpx.AsyncClient, trans
         if cached := read_cache(key): return {**base, "text": cached, "cached": True}
         if not info["text"] and transcribe_fn:
             if info["media"]:
-                r = await client.get(info["media"], follow_redirects=True, timeout=120)
+                r = await client.get(info["media"], headers=DL_HEADERS, follow_redirects=True, timeout=180)
                 r.raise_for_status()
                 media = Path(tmp) / "audio.mp4"
                 media.write_bytes(r.content)
