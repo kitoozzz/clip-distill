@@ -1,4 +1,4 @@
-"""clip-distill 命令行入口：doctor / fetch / push / estimate / distill。
+"""clip-distill 命令行入口：doctor / fetch / push / estimate / distill / batch。
 
 默认输出给人看，--json 输出机器可读结构，供任何 AI Agent 直接解析。
 """
@@ -8,6 +8,7 @@ import argparse
 import asyncio
 import copy as _copy
 import dataclasses
+import inspect
 import json
 import sys
 from collections.abc import Mapping
@@ -21,7 +22,7 @@ from clip_distill.distill import (
     estimate_targets,
 )
 from clip_distill.doctor import format_doctor_report, run_doctor
-from clip_distill.errors import ClipError
+from clip_distill.errors import E_PAID_BLOCKED, ClipError
 from clip_distill.extractors import extract_one
 from clip_distill.models import ExtractResult
 from clip_distill.sinks.markdown import (
@@ -31,10 +32,25 @@ from clip_distill.sinks.markdown import (
 )
 from clip_distill.sinks.siyuan import push_markdown
 
+try:  # batch 由 M3-A 提供；并行开发期间缺失也不能拖垮其余子命令
+    from clip_distill.batch import load_urls_file, run_batch, write_batch_report
+except ImportError:  # pragma: no cover
+    load_urls_file = run_batch = write_batch_report = None  # type: ignore[assignment]
+
 PAID_SETTING_FIELDS = ("asr_api_key", "llm_api_key")
 TEMPLATES = ("tutorial", "analysis", "article")
 OVERFLOW_CHOICES = ("error", "save-raw", "chunk")
 FETCH_CONCURRENCY = 4
+
+# batch 汇总的四档去向，顺序即人类输出的打印顺序
+BATCH_COUNTS = (
+    ("done", "完成"),
+    ("skipped", "跳过"),
+    ("failed", "失败"),
+    ("paused", "暂停"),
+)
+# 熔断平台字段兼容多种命名
+TRIPPED_PLATFORM_KEYS = ("paused_platforms", "tripped_platforms", "broken_platforms")
 
 # estimate 的四档去向，顺序即人类输出的打印顺序，与 distill 的汇总字段同名
 ESTIMATE_BUCKETS = (
@@ -377,6 +393,145 @@ def cmd_distill(args: argparse.Namespace) -> int:
     return 0
 
 
+def _batch_counts(summary: Mapping[str, Any]) -> dict[str, int]:
+    """读完成/跳过/失败/暂停四档数量，兼容 counts / stats / 顶层扁平写法。"""
+    nested = summary.get("counts")
+    if not isinstance(nested, Mapping):
+        nested = summary.get("stats")
+    if not isinstance(nested, Mapping):
+        nested = {}
+    counts: dict[str, int] = {}
+    for key, _ in BATCH_COUNTS:
+        if key == "done":
+            raw = nested.get("done", summary.get("done", summary.get("completed", nested.get("completed", 0))))
+        else:
+            raw = nested.get(key, summary.get(key, 0))
+        counts[key] = int(raw or 0)
+    return counts
+
+
+def _tripped_platforms(summary: Mapping[str, Any]) -> list[str]:
+    """读出本轮已熔断的平台名，没有则为空列表。"""
+    for key in TRIPPED_PLATFORM_KEYS:
+        value = summary.get(key)
+        if value:
+            return [str(item) for item in value]
+    return []
+
+
+def _print_batch_human(
+    summary: Mapping[str, Any],
+    counts: Mapping[str, int],
+    report_file: Path,
+    state_file: Path,
+) -> None:
+    total = int(summary.get("total") or sum(counts.values()))
+    print(f"批量任务结束：共 {total} 条")
+    print("  " + "  ".join(f"{label}: {counts[key]}" for key, label in BATCH_COUNTS))
+    tripped = _tripped_platforms(summary)
+    if tripped:
+        print(f"已熔断平台：{'、'.join(tripped)}（本轮不再重试该平台，修好后用 --retry-failed 精准续跑）")
+    print(f"报告：{report_file}")
+    print(f"状态文件：{state_file}")
+    if counts["failed"] or counts["paused"]:
+        print("有失败或暂停的条目：加 --retry-failed 只重跑这些，已完成的不会重复花钱。")
+
+
+def cmd_batch(args: argparse.Namespace) -> int:
+    """批量跑一个链接清单。
+
+    run_batch 契约：run_batch(targets, *, settings, out_dir, state_file, template,
+    overflow, distill, free_only, push_dir, concurrency, retry_failed_only)，
+    返回含 completed / skipped / failed / paused 与熔断平台的 summary（同步或异步均可）。
+    """
+    as_json = bool(getattr(args, "json", False))
+    urls_path = Path(args.urls_file).expanduser()
+    if not urls_path.is_file():
+        return _report_error(
+            ClipError(
+                "E_BATCH_URLS_FILE",
+                f"URL 列表文件不存在：{urls_path}",
+                "把链接每行一条写进该文件，空行与 # 开头的行会被忽略",
+            ),
+            as_json,
+        )
+    if run_batch is None:  # pragma: no cover - 只在 batch 模块未随包安装时命中
+        return _report_error(
+            ClipError(
+                "E_BATCH_UNAVAILABLE",
+                "批量模块未编译进当前安装包",
+                "重新安装最新版本：uv sync",
+            ),
+            as_json,
+        )
+
+    free_only = not bool(args.allow_paid)
+    if args.distill and free_only:
+        return _report_error(
+            ClipError(
+                E_PAID_BLOCKED,
+                "启用自动提炼需要付费大模型授权",
+                "加上 --allow-paid 确认授权，或先不加 --distill 免费采集原文",
+            ),
+            as_json,
+        )
+
+    try:
+        settings = load_settings()
+        out_dir = _resolve_output_dir(settings, args.out)
+        state_file = (
+            Path(args.state).expanduser() if args.state else out_dir / ".batch_state.jsonl"
+        )
+        report_file = (
+            Path(args.report).expanduser() if args.report else out_dir / "batch_report.md"
+        )
+        targets = list(load_urls_file(urls_path))
+        if free_only:
+            settings = _free_settings(settings)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        outcome = run_batch(
+            targets=targets,
+            settings=settings,
+            output_dir=out_dir,
+            state_file=state_file,
+            template_name=args.template,
+            on_overflow=args.overflow,
+            distill=bool(args.distill),
+            free_only=free_only,
+            push_dir=args.push_dir or "",
+            concurrency=int(args.concurrency),
+            retry_failed_only=bool(args.retry_failed),
+        )
+        if inspect.isawaitable(outcome):
+            outcome = asyncio.run(outcome)
+        summary = _as_dict(outcome)
+    except ClipError as err:
+        return _report_error(err, as_json)
+    except (ValueError, OSError) as err:
+        message = f"批量任务失败：{err}"
+        if as_json:
+            payload = {"ok": False, "error_code": "E_BATCH_FAILED", "message": message}
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+        else:
+            print(message, file=sys.stderr)
+        return 1
+
+    summary["report_path"] = str(report_file)
+    try:
+        write_batch_report(summary, report_file)
+    except (ValueError, OSError) as err:
+        print(f"报告写入失败：{err}", file=sys.stderr)
+        print(f"进度已保存在状态文件，重跑即可续上：{state_file}", file=sys.stderr)
+
+    counts = _batch_counts(summary)
+    code = 1 if counts["failed"] or counts["paused"] else 0
+    if as_json:
+        print(json.dumps(summary, ensure_ascii=False, indent=2, default=str))
+    else:
+        _print_batch_human(summary, counts, report_file, state_file)
+    return code
+
+
 def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--json", action="store_true", default=False, help="输出机器可读 JSON")
@@ -436,6 +591,39 @@ def build_parser() -> argparse.ArgumentParser:
         help="原文超过长度上限时的处理：error 报错 / save-raw 存原文 / chunk 分段",
     )
     distill.add_argument("--free", action="store_true", help="硬闸：清空付费密钥，绝不调用付费 LLM")
+
+    batch = sub.add_parser(
+        "batch", parents=[common], help="批量跑链接清单，支持断点续跑与按平台熔断"
+    )
+    batch.add_argument("urls_file", help="链接清单文件，每行一条，空行与 # 开头行忽略")
+    batch.add_argument("--out", metavar="DIR", help="落盘目录，默认 settings.output_dir")
+    batch.add_argument("--state", metavar="FILE", help="断点状态文件，默认 <out>/.batch_state.jsonl")
+    batch.add_argument("--report", metavar="FILE", help="报告文件，默认 <out>/batch_report.md")
+    batch.add_argument(
+        "--template",
+        choices=TEMPLATES,
+        default="tutorial",
+        help="提炼模板：tutorial / analysis / article",
+    )
+    batch.add_argument(
+        "--overflow",
+        choices=OVERFLOW_CHOICES,
+        default="error",
+        help="原文超过长度上限时的处理：error 报错 / save-raw 存原文 / chunk 分段",
+    )
+    batch.add_argument(
+        "--distill", action="store_true", help="采集后自动提炼（需同时加 --allow-paid）"
+    )
+    batch.add_argument(
+        "--allow-paid", action="store_true", help="授权付费 ASR / LLM；不加则一律免费采集"
+    )
+    batch.add_argument("--push-dir", metavar="SUBDIR", default="", help="思源里的目标目录")
+    batch.add_argument(
+        "--concurrency", type=int, default=FETCH_CONCURRENCY, help="并发数，默认 4"
+    )
+    batch.add_argument(
+        "--retry-failed", action="store_true", help="只重跑上次失败/暂停的条目"
+    )
     return parser
 
 
@@ -452,6 +640,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_estimate(args)
     if command == "distill":
         return cmd_distill(args)
+    if command == "batch":
+        return cmd_batch(args)
     return cmd_doctor(args)
 
 
