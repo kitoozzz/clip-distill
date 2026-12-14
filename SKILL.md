@@ -21,6 +21,7 @@ description: 极简内容采集与知识提炼技能。当用户发来抖音、B
      - 商业/投资/观点拆解：`templates/analysis.md`
      - 深度长文/论文精读：`templates/article.md`
    - 输出标准 Markdown，顶部必须包含 YAML Frontmatter（`title`, `source_key`, `source_url`, `author`, `platform`, `tags`, `captured_at`），末尾用 `<details>` 折叠原始转录或原文摘录。
+   - **原始转录必须先润色再折叠**（用户 2026-12-14 明确要求）：按上下文改掉 ASR 错字、删掉识别残留（emoji、乱码、语气词堆叠、无意义重复）、按语义分段（一个话题一段）。但只做"让它读得舒服"，**不改观点、不补事实、不删有信息量的句子**，保留第一人称口语口气；拿不准的专有名词留原词并写进文末「转录备注」。summary 标 `（已润色：修正识别错字并分段，原意未改）`。
    - 批量链接（>= 5 条且用户希望后台直接跑完）改调 `uv run python scripts/batch.py <urls_file>`。
 
 4. **自由落库与防重（正式落点 = 思源知识库）**
