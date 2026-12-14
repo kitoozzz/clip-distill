@@ -38,5 +38,6 @@ description: 极简内容采集与知识提炼技能。当用户发来抖音、B
    - 同一条链接不要在几秒内连推两次：思源 SQL 索引有延迟，会重复建文。
    - **判断"这条是否已收录"要按标题模糊比对知识库全部文档**（双向包含/最长公共子串），不能只看 `custom-source-key` 属性——历史上手动存过的笔记没有这个标记。
    - 批量入库用 `batch.py <urls_file> --dir "<分类目录>" --template analysis`。
+   - **B 站**：Chrome 运行时 yt-dlp 读不到 cookie（`Could not copy Chrome cookie database`）。替代路径：Chrome Relay 页面上下文取 `nav`→`mid`、`/x/v3/fav/folder/created/list-all`、`/x/v3/fav/resource/list`、`/x/player/playurl?fnval=16` 的 `dash.audio[0].baseUrl`（有时效，取完立刻下载），下载带 `Referer: https://www.bilibili.com/`，再调 `fetch.transcribe_media` 转写。
    - **图文作品**（URL 跳 `/note/`，DTK 无媒体、yt-dlp 也解析不了）不要跳过：在已登录抖音页面的上下文里 `fetch('/aweme/v1/web/aweme/detail/?device_platform=webapp&aid=6383&aweme_id=<id>', {credentials:'include'})` 可取 `aweme_detail.desc`（长文案，平台会截断）+ `images[].url_list`（原图，下载带 Referer）；图内文字由我读图归纳，并核对配图是否与正文一致。
    - 提炼失败时仍保留原文并存为「待整理」笔记（推 `01 待分类`），绝不让采集白跑。
