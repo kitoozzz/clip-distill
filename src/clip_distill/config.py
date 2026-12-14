@@ -11,7 +11,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from dotenv import load_dotenv
+from dotenv import find_dotenv, load_dotenv
 
 # 本地目录默认值
 DEFAULT_OUTPUT_DIR = "./notes"
@@ -91,7 +91,9 @@ def load_settings(env_path: Path | None = None) -> Settings:
     if env_path is not None:
         load_dotenv(env_path, override=False)
     else:
-        load_dotenv(override=False)
+        found = find_dotenv(usecwd=True)
+        if found:
+            load_dotenv(found, override=False)
 
     return Settings(
         asr_api_base=_env_str("ASR_API_BASE", DEFAULT_ASR_API_BASE),
