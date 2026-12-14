@@ -23,7 +23,16 @@ description: 极简内容采集与知识提炼技能。当用户发来抖音、B
    - 输出标准 Markdown，顶部必须包含 YAML Frontmatter（`title`, `source_key`, `source_url`, `author`, `platform`, `tags`, `captured_at`），末尾用 `<details>` 折叠原始转录或原文摘录。
    - 批量链接（>= 5 条且用户希望后台直接跑完）改调 `uv run python scripts/batch.py <urls_file>`。
 
-4. **自由落库与防重**
-   - 默认直接保存 `.md` 文件到 `.env` 中 `OUTPUT_DIR`（天然兼容本地目录与 Obsidian），保存前检查目录内是否已存在相同 `source_key`。
-   - 若 `.env` 中配置了 `SIYUAN_TOKEN` 且用户未要求仅存本地，再运行 `uv run python scripts/siyuan_push.py <md_path>` 查重并推送至思源笔记。
-   - 提炼失败时仍保留原文并存为「待整理」笔记，绝不让采集白跑。
+4. **自由落库与防重（正式落点 = 思源知识库）**
+   - 先把 `.md` 保存到 `.env` 中 `OUTPUT_DIR`（中转 + 防丢备份），保存前检查目录内是否已存在相同 `source_key`。
+   - 再运行 `uv run python scripts/siyuan_push.py <md_path> --dir "<分类目录>"` 推入思源知识库，按内容归类：
+     - 技术/AI/编程/工具 → `AI与项目开发`（偏方法论子话题可用 `AI与项目开发/软件开发方法`）或 `AI与编程`
+     - 学习方法、认知、思维方式 → `学习与知识管理`
+     - 行业观察、时事、趣闻 → `兴趣与见闻`
+     - 健身/健康/穿搭 → `健康与穿搭`
+     - 求职、职业规划、职场 → `工作与求职`
+     - 情绪、人际、人生选择 → `生活与关系`
+     - 个人复盘、自我总结 → `个人沉淀`
+     - 拿不准或跨类 → `01 待分类`（严禁自己新建目录）
+   - 同一条链接不要在几秒内连推两次：思源 SQL 索引有延迟，会重复建文。
+   - 提炼失败时仍保留原文并存为「待整理」笔记（推 `01 待分类`），绝不让采集白跑。

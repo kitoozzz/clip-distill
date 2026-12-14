@@ -1,9 +1,10 @@
 # AI 技术交接现场（每次覆盖重写，<= 40 行）
 
 ## 最近一次变更与实测证据
-- 修复 `scripts/douyin.py`（78 行）适配 DTK v5 真实接口路径 `/api/v1/douyin/video` 与归一化字段（递归提取 `media`/`video`/`audio` URL，补齐 `caption`、`author.display_name`、嵌套 `duration`），并隔离 `test_douyin.py` 不受本地 `.env` 干扰。
-- 核心代码总量：`scripts/` 共 4 个文件合计 **494 行**（<= 500 行红线）。
-- 全量自检通过：`test_fetch`、`test_siyuan_push`、`test_douyin`、`test_batch` 与 500 行核验 5/5 PASS。
+- `scripts/siyuan_push.py` 新增 `--dir` 参数：`path` 由写死的 `/{title}` 改为 `/{目录}/{title}`，缺省仍落根级；SKILL.md 第 4 步同步写入「按内容归类到知识库现有目录」的映射表。
+- 实测：`--dir "01 待分类"` → 写入 `/01 待分类/<标题>`；`--dir "兴趣与见闻"` → 写入 `/兴趣与见闻/<标题>`；两篇测试文档已删除，思源零残留。
+- 核心代码总量：`scripts/` 共 4 个文件合计 **497 行**（<= 500 行红线）。
+- 全量自检通过：`test_fetch`、`test_siyuan_push`、`test_douyin`、`test_batch` 4 个文件 24 项全 PASS（`uv run --with pytest python -m pytest tests -q`）。
 
 ## 当前活跃约束与技术坑
 - 旧仓库位于 `d:\AI_Workspace\知识库\knowledge-pipeline`，仅作只读参考，禁止修改。

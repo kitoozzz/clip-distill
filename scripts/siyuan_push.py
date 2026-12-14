@@ -33,7 +33,7 @@ def _call(client: httpx.Client, base: str, token: str, path: str, payload: dict)
         raise RuntimeError(f"思源接口 {path} 失败: code={data.get('code')} msg={data.get('msg')}")
     return data.get("data")
 
-def push_markdown(md_path: Path) -> str:
+def push_markdown(md_path: Path, sub_dir: str = "") -> str:
     """推送一篇 Markdown；已有同 source_key 文档时跳过并返回 "skipped"。"""
     text = Path(md_path).read_text(encoding="utf-8")
     front = re.match(r"(?s)\A---\r?\n(.*?)\r?\n---\r?\n?(.*)\Z", text)
@@ -51,10 +51,11 @@ def push_markdown(md_path: Path) -> str:
         if rows:
             print(f"已存在，跳过写入: {rows[0].get('root_id')}")
             return "skipped"
-        payload = {"notebook": notebook, "path": f"/{title}", "markdown": body}
+        path = "/" + "/".join(p for p in (sub_dir.strip().strip("/"), title) if p)
+        payload = {"notebook": notebook, "path": path, "markdown": body}
         doc_id = _call(client, base, token, "/api/filetree/createDocWithMd", payload)
         _call(client, base, token, "/api/attr/setBlockAttrs", {"id": doc_id, "attrs": {ATTR: source_key}})
-    print(f"已写入思源: {doc_id}")
+    print(f"已写入思源: {doc_id}（目录 {path}）")
     return str(doc_id)
 
 def main() -> None:
@@ -62,7 +63,9 @@ def main() -> None:
         sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description="把 Markdown 按 source_key 查重后写入思源")
     ap.add_argument("md_path", type=Path)
-    push_markdown(ap.parse_args().md_path)
+    ap.add_argument("--dir", default="", help="目标子目录（如 'AI与项目开发'），留空写根级")
+    args = ap.parse_args()
+    push_markdown(args.md_path, args.dir)
 
 
 if __name__ == "__main__":
