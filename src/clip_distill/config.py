@@ -10,6 +10,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from dotenv import find_dotenv, load_dotenv
 
@@ -24,6 +25,17 @@ DEFAULT_ASR_CONCURRENCY = 4
 DEFAULT_LLM_API_BASE = "https://api.deepseek.com/v1"
 DEFAULT_LLM_MODEL = "deepseek-chat"
 DEFAULT_SIYUAN_API_URL = "http://127.0.0.1:6806"
+
+LOCAL_HOSTNAMES = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def is_local_url(url: str) -> bool:
+    """判断 URL 主机是否为回环地址，用于访问本机服务时跳过系统代理。"""
+    try:
+        hostname = urlsplit(str(url or "")).hostname
+    except ValueError:
+        return False
+    return (hostname or "").lower() in LOCAL_HOSTNAMES
 
 
 @dataclass

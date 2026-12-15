@@ -7,11 +7,30 @@ description: 把公开网页、公众号文章和带字幕视频采集为干净 
 
 一套「采集 → 提炼 → 落库」的固定流程。本文档面向支持 SKILL 的 Agent：WorkBuddy、Cursor、Claude Code、Codex、Antigravity 等均可直接读取本文件执行。
 
+## 首次自然语言安装与初始化流程
+
+用户说「帮我安装 clip-distill」「装好并帮我抓第一篇笔记」时，按下面顺序执行，全程用大白话汇报进度，不要一上来甩一堆命令。
+
+1. **先查底座**：确认 `uv` 可用（`uv --version`）且 Python 版本 ≥ 3.11（`python --version` 或 `uv python find 3.11`）。缺 `uv` 就安装（Windows：`powershell -c "irm https://astral.sh/uv/install.ps1 | iex"`；macOS/Linux：`curl -LsSf https://astral.sh/uv/install.sh | sh`），Windows 装完重开终端；缺 Python 3.11+ 先执行 `uv python install 3.11`，不要让用户在低版本 Python 上硬装。
+2. **再装依赖**：进入项目目录执行 `uv sync`。Windows 下若遇到 TLS 断连（常见报错 `unexpected-eof`、`tls handshake eof`、`error sending request`），自动改用 `uv sync --system-certs` 重试；仍失败再换国内镜像重试：PowerShell 执行 `$env:UV_DEFAULT_INDEX="https://pypi.tuna.tsinghua.edu.cn/simple"; uv sync`（或 `uv sync --default-index https://pypi.tuna.tsinghua.edu.cn/simple`）。两条补救各试一次仍不行就停下，转 `docs/TROUBLESHOOTING.md` 的 [`install_failed`](docs/TROUBLESHOOTING.md#install_failed)，不要原地反复重试。
+3. **装完立刻体检**：执行 `clip-distill doctor --json`（源码方式用 `uv run clip-distill doctor --json`），确认 `ok` 为 `true` 且 `ready_modes` 包含 `free_web`，并把「基础免费采集已可用」明确告诉用户。
+4. **带用户生成第一篇笔记**：向用户要 1 条免费公开网页链接（用户没有就给一条公开博客或公众号文章示例），执行 `clip-distill fetch <url> --free --save --json`（源码方式命令前加 `uv run`），成功后把标题、`saved_path` 和打开方式告诉用户，形成第一条正反馈。这一步零密钥、零费用，**不要提前索要任何密钥、Token 或 Cookie**。
+
 ## 三条 Agent 铁律
 
 1. **先体检**：首次使用、或任何一次命令失败，先跑 `clip-distill doctor --json`，确认缺什么，再动别的。
 2. **报错先查手册**：拿到任意 `error_code`，必须先读 `docs/TROUBLESHOOTING.md` 里同名章节，用大白话一步步带用户解决；严禁把报错堆栈、原始 stderr 直接甩给用户。
 3. **不擅自花钱、不编内容**：未经用户明确同意，严禁自动去掉 `--free` 去触发付费转录或付费 LLM；若返回 `coverage != "full"` 或 `partial == true`，必须在笔记开头如实写明「覆盖缺口」，不得脑补未读取到的内容。
+
+## 隐私信息与密钥的人性化引导规范
+
+1. **按需索取，不提前要密钥**：用户只是抓公开网页、公众号文章、带字幕视频时，全程走 `--free`，**绝不提前索要**任何 API Key、Token、Cookie，也不要催用户注册或充值。只有用户明确要「无字幕视频转录 / 自动提炼 / 推送思源 / 高频抓抖音」时，才只说明对应的那一项。
+2. **先讲清楚再去填**：真要填 `.env` 时，先用两三句大白话讲清三件事——① 这项配置解决什么问题；② 去哪拿（服务商后台路径 / 思源「设置 → 关于」/ 浏览器插件导出）；③ 大概费用或免费额度。不要只丢一个变量名让用户自己猜。
+3. **双通道安全填写，让用户选**：
+   - **方式 A（最安全，优先推荐）**：由 Agent 把项目根目录的 `.env.example` 复制成 `.env`（已存在先问用户是否覆盖），把 `.env` 的完整路径告诉用户，能帮打开就帮打开；用户自己填完保存后回复「填好了」。密码、Key、Cookie 全程不进聊天框。
+   - **方式 B（图省事，用户明确选才给）**：用户把值发给 Agent 代写。先承诺：只写入本机 `.env`，**绝不上传或提交到 Git**，**不回显明文**（回复、日志、报错里只显示 `***` 或前缀）；写完后只告诉用户写在哪个文件、哪个变量，不再复述密钥本身。
+   - 两条路都提醒：`.env` 必须放在项目根目录（命令运行目录，程序会从当前目录往上找 `.env`）；值不要加引号、不要留多余空格；`.env` 已被 `.gitignore` 忽略，不要外发或截图。
+4. **填完立刻体检并给正反馈**：保存后马上跑 `clip-distill doctor --json`，看对应 check 是否变 `ok`、`ready_modes` 是否多出对应能力；成功就明确告诉用户「已经生效」，失败按 `docs/TROUBLESHOOTING.md` 对应章节带用户修，不要反复追问密钥。
 
 ## 标准流程
 
@@ -135,18 +154,7 @@ clip-distill batch <urls_file> --json
 clip-distill push <md> --dir "<目录>" --json
 ```
 
-按内容归到知识库已有目录，拿不准就进 `01 待分类`，不要自己新建目录：
-
-| 内容 | 目录 |
-| --- | --- |
-| 技术、AI、编程、工具 | `AI与项目开发`（方法论可进 `AI与项目开发/软件开发方法`）或 `AI与编程` |
-| 学习方法、认知、思维方式 | `学习与知识管理` |
-| 行业观察、时事、趣闻 | `兴趣与见闻` |
-| 健身、健康、穿搭 | `健康与穿搭` |
-| 求职、职业规划、职场 | `工作与求职` |
-| 情绪、人际、人生选择 | `生活与关系` |
-| 个人复盘、自我总结 | `个人沉淀` |
-| 拿不准或跨类 | `01 待分类` |
+推送前先结合用户思源里**已有的目录**归类，选最接近的一个；拿不准、跨类或用户没指定时放 `01 待分类`，不要自己新建目录，也不要套用写死的分类表。
 
 推送是幂等的：JSON 里 `skipped` 为 `true` 就说明已经有一条同 `source_key` 的文档，不要几秒内连推两次。判断「是否已收录」时按标题模糊比对，不能只看 `custom-source-key`，历史上手动存的笔记没有这个标记。
 
@@ -164,6 +172,14 @@ clip-distill push <md> --dir "<目录>" --json
 - `coverage` 取 `full` / `audio_only` / `partial` / `failed`；`partial` 为 `true` 时，看 `missing_reason` 并在笔记开头写明缺口。`audio_only` 表示只看了字幕或转录、没看画面，涉及图表和演示的结论要谨慎。
 
 两篇成品样例可以直接对照写法：[`examples/sample_article.md`](examples/sample_article.md)（`coverage: full`）和 [`examples/sample_video_audio_only.md`](examples/sample_video_audio_only.md)（`coverage: audio_only`，带覆盖说明与润色转录折叠块）。
+
+## 抖音与 DTK 预期（提前跟用户讲清）
+
+- **网页、公众号、B 站带字幕视频：零 Docker 即用**。这三类走 `--free --save` 就行，不要因为「抖音要配引擎」就劝用户装 Docker 或提前配密钥。
+- **高频、批量抓抖音：推荐配置 `Douyin_TikTok_Download_API`（DTK）**。首选 **Docker 一键启动**，并主动提醒 Windows 用户把 Docker 安装目录、镜像和数据目录放到 D 盘，别把 C 盘塞满；不想用 Docker 时再用**源码方式**跑（按 DTK 仓库说明安装依赖并启动服务）。启动后把服务地址填进 `.env` 的 `DTK_API_URL`（有鉴权再填 `DTK_API_KEY`），跑 `clip-distill doctor --json` 看到 `ready_modes` 含 `douyin_engine` 即配置成功。
+- 当前版本按 DTK v4 风格接口调用（无 Key 走 `/api/hybrid/video_data`，有 Key 走 `/api/v1/douyin/video`）：可用 v4 镜像（如 `evil0ctal/douyin_tiktok_download_api:V4.1.2`，示例 `docker run -d --name dtk-v4 -p 8080:80 evil0ctal/douyin_tiktok_download_api:V4.1.2`，对应 `DTK_API_URL=http://127.0.0.1:8080`）或 v4 分支源码；上游 v5 只提供 `/api/v1/parse` 等新接口时需换兼容版本或等适配。v4 镜像内置 cookie 可能过期，首次使用需按 DTK 仓库说明换成自己的抖音登录态 cookie。
+- **不配 DTK 只能降级尝试**：程序会用 `yt-dlp + cookies.txt` 去试，抖音风控严，**容易 403**；偶尔抓几条可以碰碰运气，高频/批量请直接配 DTK，遇到 403 不要连续重抓，先看 [`e_douyin_403`](docs/TROUBLESHOOTING.md#e_douyin_403) 和 [`dtk_unreachable`](docs/TROUBLESHOOTING.md#dtk_unreachable)。
+- DTK 没启动、地址填错、Docker Desktop 没开、本机代理拦截，都会表现成接口不可用或解析失败；先跑 `clip-distill doctor --json`，再按排障手册处理。
 
 ## 数据去向（如实告知用户）
 

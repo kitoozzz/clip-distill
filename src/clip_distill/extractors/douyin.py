@@ -11,11 +11,12 @@ from urllib.parse import urlsplit
 import httpx
 
 from clip_distill.cache import read_text_cache, write_text_cache
-from clip_distill.config import Settings
+from clip_distill.config import Settings, is_local_url
 from clip_distill.errors import E_DOUYIN_403, E_NO_MEDIA, ClipError
 from clip_distill.models import ExtractResult
 
 from .base import (
+    DEFAULT_HEADERS,
     build_ydl_opts,
     cache_dir,
     download_media_async,
@@ -36,6 +37,14 @@ AUDIO_ONLY_NOTE = "仅获取音频，未分析视频画面"
 PREVIEW_CHARS = 300
 _AWEME_PATH_RE = re.compile(r"/(?:video|note|slides)/(\d{8,})")
 _AWEME_PARAM_RE = re.compile(r"(?:aweme_id|item_id|modal_id)=(\d{8,})")
+_REAL_ASYNC_CLIENT = httpx.AsyncClient
+
+
+def _can_override_trust_env(client: object) -> bool:
+    """只有真实 httpx 客户端才按 DTK 地址重建；测试替身等自定义客户端保持原样。"""
+    if not isinstance(client, _REAL_ASYNC_CLIENT):
+        return False
+    return not isinstance(getattr(client, "_transport", None), httpx.MockTransport)
 
 
 def _aweme_from_url(text: str) -> str:
@@ -131,28 +140,45 @@ async def _call_dtk(
         else {"url": target, "wait": "15"}
     )
     headers = {"Authorization": f"Bearer {token}"} if token else None
+
+    # 共享 client 的 trust_env 在创建时就固定了，无法按目标地址切换；访问 DTK 时
+    # 单独建一个客户端，本机地址跳过系统代理，远端地址保持正常走代理。
+    dtk_client = client
+    owns_client = False
+    if _can_override_trust_env(client):
+        dtk_client = httpx.AsyncClient(
+            trust_env=not is_local_url(endpoint),
+            follow_redirects=True,
+            headers=DEFAULT_HEADERS,
+        )
+        owns_client = True
+
     try:
-        response = await client.get(endpoint, params=params, headers=headers, timeout=30)
-        response.raise_for_status()
-    except httpx.HTTPStatusError as err:
-        if err.response.status_code in (401, 403):
+        try:
+            response = await dtk_client.get(endpoint, params=params, headers=headers, timeout=30)
+            response.raise_for_status()
+        except httpx.HTTPStatusError as err:
+            if err.response.status_code in (401, 403):
+                raise ClipError(
+                    E_DOUYIN_403,
+                    f"抖音接口拒绝访问（HTTP {err.response.status_code}）",
+                    "检查 DTK_API_KEY 是否有效，或改用 yt-dlp 路径",
+                ) from err
             raise ClipError(
-                E_DOUYIN_403,
-                f"抖音接口拒绝访问（HTTP {err.response.status_code}）",
-                "检查 DTK_API_KEY 是否有效，或改用 yt-dlp 路径",
+                E_NO_MEDIA,
+                f"DTK 接口请求失败（HTTP {err.response.status_code}）",
+                "确认 DTK_API_URL 可用，或清空该项改用 yt-dlp",
             ) from err
-        raise ClipError(
-            E_NO_MEDIA,
-            f"DTK 接口请求失败（HTTP {err.response.status_code}）",
-            "确认 DTK_API_URL 可用，或清空该项改用 yt-dlp",
-        ) from err
-    except httpx.HTTPError as err:
-        raise ClipError(
-            E_NO_MEDIA,
-            f"DTK 接口不可用: {err}",
-            "确认自托管服务已启动，或清空 DTK_API_URL 改用 yt-dlp",
-        ) from err
-    return _pick(response.json(), from_api=True)
+        except httpx.HTTPError as err:
+            raise ClipError(
+                E_NO_MEDIA,
+                f"DTK 接口不可用: {err}",
+                "确认自托管服务已启动，或清空 DTK_API_URL 改用 yt-dlp",
+            ) from err
+        return _pick(response.json(), from_api=True)
+    finally:
+        if owns_client:
+            await dtk_client.aclose()
 
 
 async def _resolve_aweme_id(target: str, client: httpx.AsyncClient) -> str:

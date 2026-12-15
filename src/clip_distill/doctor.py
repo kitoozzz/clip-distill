@@ -15,7 +15,7 @@ from typing import Any
 
 import httpx
 
-from clip_distill.config import Settings
+from clip_distill.config import Settings, is_local_url
 from clip_distill.errors import (
     E_COOKIE_INVALID,
     E_COOKIE_LOCKED,
@@ -307,7 +307,13 @@ def _check_siyuan(settings: Settings | None) -> list[dict[str, Any]]:
     url = base.rstrip("/") + "/api/notebook/lsNotebooks"
     headers = {"Authorization": f"Token {token}"}
     try:
-        resp = httpx.post(url, headers=headers, json={}, timeout=2.0)
+        resp = httpx.post(
+            url,
+            headers=headers,
+            json={},
+            timeout=2.0,
+            trust_env=not is_local_url(url),
+        )
     except (httpx.HTTPError, httpx.InvalidURL, OSError) as exc:  # 连不上只提醒，不让体检崩掉
         api_check = _check(
             "siyuan_api",
@@ -344,6 +350,58 @@ def _check_siyuan(settings: Settings | None) -> list[dict[str, Any]]:
     return [token_check, notebook_check, api_check]
 
 
+def _check_dtk(settings: Settings | None) -> dict[str, Any]:
+    """探测 DTK_API_URL：未配置走 yt-dlp 兜底，已配置则做一次轻量连通性检查。"""
+    url = _text(settings, "dtk_api_url", "DTK_API_URL")
+    if not url:
+        return _check(
+            "dtk_api_url",
+            "DTK_API_URL",
+            TIER_PAID,
+            STATUS_MISSING,
+            "抖音自托管引擎采集",
+            "未配置 DTK_API_URL（网页/公众号/B站不受影响；"
+            "高频抓抖音推荐启动 DTK，不配则走 yt-dlp 兜底）",
+            "启动 Douyin_TikTok_Download_API（推荐 Docker 一键启动或源码运行），"
+            "再在 .env 写入 DTK_API_URL（如 http://127.0.0.1:8000）；不配则走 yt-dlp 兜底",
+        )
+
+    try:
+        resp = httpx.get(url, timeout=2.0, trust_env=not is_local_url(url))
+    except (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError) as exc:
+        return _check(
+            "dtk_api_url",
+            "DTK_API_URL",
+            TIER_PAID,
+            STATUS_WARN,
+            "抖音自托管引擎采集",
+            f"{url} 连接失败（{type(exc).__name__}）：{exc}",
+            "启动 Douyin_TikTok_Download_API（推荐 Docker 一键启动或源码运行），"
+            "并核对 .env 的 DTK_API_URL",
+        )
+
+    if resp.status_code >= 500:
+        return _check(
+            "dtk_api_url",
+            "DTK_API_URL",
+            TIER_PAID,
+            STATUS_WARN,
+            "抖音自托管引擎采集",
+            f"{url} 有响应但返回 HTTP {resp.status_code}，服务端异常",
+            "启动 Douyin_TikTok_Download_API（推荐 Docker 一键启动或源码运行），"
+            "并核对 .env 的 DTK_API_URL",
+        )
+
+    return _check(
+        "dtk_api_url",
+        "DTK_API_URL",
+        TIER_PAID,
+        STATUS_OK,
+        "抖音自托管引擎采集",
+        f"{url} 可连通（HTTP {resp.status_code}）",
+    )
+
+
 def run_doctor(settings: Settings | None = None) -> dict[str, Any]:
     """跑完所有检查，返回可直接 json.dumps 的报告。"""
     python_check = _check_python()
@@ -368,14 +426,7 @@ def run_doctor(settings: Settings | None = None) -> dict[str, Any]:
         settings,
         "到模型服务商后台创建密钥，写入 .env 的 LLM_API_KEY",
     )
-    dtk_check = _check_key(
-        "dtk_api_url",
-        "DTK_API_URL",
-        "DTK_API_URL",
-        "抖音自托管引擎采集",
-        settings,
-        "自建 Douyin_TikTok_Download_API 后填 .env 的 DTK_API_URL；不填则走 yt-dlp 兜底",
-    )
+    dtk_check = _check_dtk(settings)
     siyuan_checks = _check_siyuan(settings)
 
     checks: list[dict[str, Any]] = [

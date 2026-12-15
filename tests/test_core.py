@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from clip_distill.config import load_settings, redact_secret
+from clip_distill.config import is_local_url, load_settings, redact_secret
 from clip_distill.errors import (
     E_ASR_KEY_MISSING,
     ClipError,
@@ -40,6 +40,18 @@ def clean_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     for key in ENV_KEYS:
         monkeypatch.delenv(key, raising=False)
     monkeypatch.chdir(tmp_path)
+    # 即使项目根目录存在真实 .env，也不允许自动加载，避免测试读到本机密钥
+    monkeypatch.setattr("clip_distill.config.find_dotenv", lambda *a, **kw: "")
+
+
+def test_is_local_url() -> None:
+    """回环地址忽略大小写，远端地址与空值都不算本机。"""
+    assert is_local_url("http://127.0.0.1:6806")
+    assert is_local_url("http://LOCALHOST:8000/api")
+    assert is_local_url("http://[::1]:8000")
+    assert not is_local_url("https://example.com")
+    assert not is_local_url("http://localhost.example.com")
+    assert not is_local_url("")
 
 
 def test_load_settings_defaults(clean_env: None) -> None:

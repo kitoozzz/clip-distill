@@ -6,7 +6,7 @@ from typing import Any
 
 import httpx
 
-from clip_distill.config import Settings
+from clip_distill.config import Settings, is_local_url
 from clip_distill.errors import E_SIYUAN_OFFLINE, ClipError
 
 from .markdown import sanitize_title, split_front_matter
@@ -69,7 +69,7 @@ def push_markdown(md_path: Path, settings: Settings, sub_dir: str = "") -> str:
     doc_path = "/" + "/".join(part for part in (sub_dir.strip().strip("/"), title) if part)
 
     try:
-        with httpx.Client(timeout=30) as client:
+        with httpx.Client(timeout=30, trust_env=not is_local_url(base)) as client:
             existing = _call(
                 client, base, token, "/api/query/sql", {"stmt": statement}
             ) or []

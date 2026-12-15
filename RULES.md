@@ -7,11 +7,15 @@
 ## 代码与目录红线
 - 核心目录与职责：
   - `SKILL.md`：Agent 调度规范、先筛再转规则、提炼模板与落库约定。
-  - `scripts/fetch.py`：统一链接解析、字幕优先、32kbps 16kHz 单声道并发 ASR 与临时文件自动清理。
-  - `scripts/batch.py`：多链接 `asyncio` 并发调用便宜 LLM API 提炼与落库。
-  - `scripts/siyuan_push.py`：可选插件，按 `custom-source-key` 查重后写入思源。
+  - `src/clip_distill/cli.py`：命令行入口（`doctor / fetch / estimate / distill / batch / push`），默认人类可读输出，`--json` 输出机器可读结果。
+  - `src/clip_distill/extractors/`：提取器注册表与统一入口，按平台拆分为 `web.py`（网页 / 公众号）、`bilibili.py`、`douyin.py`、`local.py`；共享契约、字幕解析与云端 ASR 在 `base.py`。
+  - `src/clip_distill/sinks/`：落库出口，`markdown.py` 负责本地 Markdown 落盘与提示词包，`siyuan.py` 为可选思源推送插件（按 `custom-source-key` 查重）。
+  - `src/clip_distill/distill.py`：费用预估（纯本地静态分析）与单篇提炼（超长不静默截断）。
+  - `src/clip_distill/batch.py`：批量分步断点续跑（`.batch_state.jsonl`）、按平台独立限流熔断与批量报告。
+  - `src/clip_distill/doctor.py`、`config.py`、`cache.py`、`models.py`、`errors.py`：环境体检、配置加载与脱敏、本地缓存、统一数据模型与标准错误码。
+  - `tests/`：与 `src/clip_distill/` 对应的单元测试（`uv run pytest -q`）。
   - `templates/`：3 套外置提炼模板（教程 / 观点拆解 / 深度长文）。
-- 代码规模上限：核心业务代码（`scripts/`）<= 500 行，超限必须先删再加。
+- 模块边界：所有采集器统一输出 `ExtractResult`；平台提取器互不引用，只依赖 `extractors/base.py`；采集与落库解耦，本地 Markdown 永远可用，思源仅作可选插件。
 - 去重唯一原则：以目标位置为单一事实来源（本地目录查 `source_key`，思源查 `custom-source-key`）。
 
 ## 执行铁律（6 条）

@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
 from clip_distill import cli, doctor
@@ -80,6 +81,64 @@ def test_doctor_minimal_env_keeps_free_web_ready(minimal_env: Path) -> None:
         assert item["status"] in {"ok", "warn", "missing"}
         for field in ("name", "required_for", "detail", "fix_hint"):
             assert field in item
+
+
+def test_dtk_missing_reports_missing_with_setup_hint(minimal_env: Path) -> None:
+    report = doctor.run_doctor(load_settings())
+
+    check = {item["name"]: item for item in report["checks"]}["dtk_api_url"]
+    assert check["status"] == "missing"
+    assert "未配置 DTK_API_URL" in check["detail"]
+    assert "yt-dlp" in check["detail"]
+    assert "DTK_API_URL" in check["fix_hint"]
+    assert "douyin_engine" not in report["ready_modes"]
+
+
+def test_dtk_configured_reachable_reports_ok(
+    minimal_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DTK_API_URL", "http://127.0.0.1:8000")
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    def fake_get(url: str, **kwargs: Any) -> httpx.Response:
+        calls.append((url, kwargs))
+        return httpx.Response(200, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(doctor.httpx, "get", fake_get)
+
+    report = doctor.run_doctor(load_settings())
+    check = {item["name"]: item for item in report["checks"]}["dtk_api_url"]
+
+    assert check["status"] == "ok"
+    assert "http://127.0.0.1:8000" in check["detail"]
+    assert "200" in check["detail"]
+    assert "douyin_engine" in report["ready_modes"]
+    assert calls[0][0] == "http://127.0.0.1:8000"
+    assert calls[0][1]["timeout"] == 2.0
+    assert calls[0][1]["trust_env"] is False
+
+
+def test_dtk_configured_unreachable_reports_warn(
+    minimal_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DTK_API_URL", "https://dtk.example.com")
+
+    def fake_get(url: str, **kwargs: Any) -> httpx.Response:
+        raise httpx.ConnectError("connection refused", request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(doctor.httpx, "get", fake_get)
+
+    report = doctor.run_doctor(load_settings())
+    check = {item["name"]: item for item in report["checks"]}["dtk_api_url"]
+
+    assert check["status"] == "warn"
+    assert "https://dtk.example.com" in check["detail"]
+    assert "ConnectError" in check["detail"]
+    assert "Docker" in check["fix_hint"]
+    assert "DTK_API_URL" in check["fix_hint"]
+    assert "douyin_engine" not in report["ready_modes"]
 
 
 def test_doctor_cli_json_exits_zero(capsys: pytest.CaptureFixture[str]) -> None:

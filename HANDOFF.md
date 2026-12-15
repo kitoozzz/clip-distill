@@ -1,19 +1,28 @@
 # AI 技术交接现场（每次覆盖重写，<= 40 行）
 
 ## 最近一次变更与实测证据
-- 完成开源 1.0 路线 M3 阶段（3 路并发 + 终审联调）并合并至 `master`：
-  - 新增 `src/clip_distill/batch.py`（`state.jsonl` 分步断点续跑、`--retry-failed`、按平台独立限流熔断、`write_batch_report`）并接入 `cli.py`（默认免费，需 `--allow-paid` 才放行付费）。
-  - 终审修复 `cli.py` 与 `batch.py` 之间 3 处集成错位（`targets/output_dir/template_name/on_overflow` 关键字对齐、`counts.done` 计数读取、`paused_platforms` 熔断字段）。
-  - 补齐开源门面：`docs/siyuan-api-notes.md`、`examples/sample_article.md`、`examples/sample_video_audio_only.md`、`LICENSE`（MIT）、`CONTRIBUTING.md`、更新 `README.md` 与 `SKILL.md`；`.gitignore` 新增 `cookies.txt`。
-- 实测：`uv run ruff check src tests` 0 错误；`uv run pytest -q` 107 passed；真实端到端 `clip-distill batch` + `--retry-failed` 验证通过。
+- 基于 `master`（HEAD `2f70903`）完成 v1.0.0 收口，工作区改动尚未提交（按验收红线未执行 commit/push）：
+  - 清理历史过渡脚本 `scripts/{batch,douyin,fetch,siyuan_push}.py` 及旧测试 `tests/test_{batch,douyin,fetch,siyuan_push}.py`。
+  - 本机回环绕行：`config.is_local_url` 判断回环地址，提取器、推送与体检对本机地址禁用系统代理，远端仍走代理。
+  - `tests/test_core.py` 的 `clean_env` 隔离 `find_dotenv`，避免临时目录位于项目树内时误读根目录 `.env`；新增 `test_is_local_url`。
+  - `tests/test_cli_doctor.py` 新增 DTK 缺失/可达/不可达 3 个用例；`.gitignore` 增加 `pytest-of-*/`。
+  - 文档同步：`README.md`、`RULES.md`、`SKILL.md`、`docs/TROUBLESHOOTING.md`（安装 TLS 兜底、本机代理、密钥、DTK 排障）。
+- 本机实测（2026-12-15）：
+  - `uv run ruff check src tests` → `All checks passed!`（0 错误）。
+  - `uv run pytest -q` → `87 passed, 1 warning`（urllib3 缺 PySocks 的可选依赖警告）。
+  - `uv run clip-distill doctor` → 免费网页/提示词/字幕视频/语音转录/批量提炼可用；`ffmpeg`、`yt-dlp` 正常；`DTK_API_URL=http://127.0.0.1:8000/api/v1/douyin/video` ConnectTimeout；思源 `http://127.0.0.1:6806` 有响应但 HTTP 401（token 无效）。
+  - `uv run clip-distill fetch https://example.com --free --save --json` → `ok: true`，生成 `notes\Example Domain.md`（标准 YAML Frontmatter），验收后已删除该测试笔记。
 
 ## 当前活跃约束与技术坑
-- `scripts/` 历史过渡脚本暂保留，若准备发布公开 v1.0.0 可统一评估删除（同时清理旧 `tests/test_{batch,douyin,fetch,siyuan_push}.py`）。
-- 1.0 五条底线已全部落地并受单测保护；`README.md` 顶部 CI 徽章 `OWNER/REPO` 待绑定 GitHub 仓库后替换。
+- `uv.lock` 仍未被 Git 跟踪，提交前需决定是否纳入版本库。
+- 本会话 DSH 环境注入了重复且带 `[::1]` 的 `NO_PROXY`（用户级为 `localhost,127.0.0.1,::1,192.168.*,10.*,172.16.*`），会让 httpx 初始化抛 `InvalidURL`；验收 fetch 时已在子进程还原为用户级值，正常终端不受影响。若后续要兼容畸形 `NO_PROXY`，需在创建 httpx 客户端前统一清洗。
+- 本会话 Python 无法写系统临时目录，pytest `tmp_path` 会回退到项目根目录；`clean_env` 已隔离 `.env`，残留 `pytest-of-1/` 已被 `.gitignore` 忽略。
+- 本机思源 401 需在思源「设置 → 关于」重新复制 API token 到根目录 `.env`；DTK 未启动，不影响免费网页/公众号/字幕视频。
+- 旧 `scripts/` 迁移脚本与旧测试已删除；当前测试基线 87 项。
 
 ## 挂起问题（无则留空）
-- 尚未绑定 GitHub `origin` 远程地址。
+- 尚未绑定 GitHub `origin` 远程地址；本机思源 token 待用户更新；DTK 服务待启动/核对地址。
 
 ## 下一步精确任务
-- 目标：推送至 GitHub 仓库 → 替换 `README.md` CI 徽章为实际仓库名 → 找 2~3 位朋友或在干净环境跑一遍 5 分钟盲测 → 打 `v1.0.0` Tag 发布。
-- 台式机衔接：拉取仓库后运行 `uv sync --all-groups`、`uv run clip-distill doctor` 与 `uv run pytest -q`，按需复制本地 `.env`（不入库）。
+- 用户确认后提交当前收口改动 → 推送 GitHub 并替换 `README.md` 顶部 CI 徽章 `OWNER/REPO` → 干净环境 5 分钟盲测 → 打 `v1.0.0` Tag。
+- 台式机衔接：`uv sync --all-groups` → `uv run clip-distill doctor` → `uv run pytest -q`；按需补 `.env`（不入库）。

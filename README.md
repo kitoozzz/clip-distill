@@ -13,6 +13,18 @@
 - 踩坑记录：[`docs/siyuan-api-notes.md`](docs/siyuan-api-notes.md)（思源 API 实测 5 个坑）
 - 参与开发：[`CONTRIBUTING.md`](CONTRIBUTING.md)（环境、自检、Issue 模板）
 
+## 在 AI Agent 中一句话安装
+
+把本目录放进本地 Agent 的技能目录（或在项目里直接打开），然后复制下面这句话发给 Cursor / Claude Code / Codex / Antigravity / WorkBuddy 等本地 Agent：
+
+> 帮我安装并初始化 Clip-Distill：先检查 `uv` 和 Python 3.11+，缺了就装；在项目目录执行 `uv sync`，Windows 下如果 TLS 断连（如 `unexpected-eof`）就改用 `uv sync --system-certs` 或国内镜像重试；装完运行 `clip-distill doctor --json`，再用这条公开网页 <url> 帮我生成第一篇笔记（`--free --save`）。需要密钥时先别向我要，先告诉我为什么需要、去哪拿、要不要花钱。
+
+更短的一句版：
+
+> 帮我装好 Clip-Distill 并抓第一篇网页笔记：先查 `uv` 和 Python 3.11+，`uv sync` 遇 Windows TLS 断连自动切 `--system-certs` 或国内镜像，装完跑 `clip-distill doctor --json`，再拿我给的公开网页跑 `clip-distill fetch <url> --free --save`。
+
+Agent 会按 [`SKILL.md`](SKILL.md) 的「首次自然语言安装与初始化流程」执行；抓网页、公众号和带字幕视频全程免费，不会提前索要任何密钥。源码方式下命令前可加 `uv run`。安装细节与 TLS 兜底见 [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md#install_failed)。
+
 ## 三档使用方式
 
 | 档位 | 命令 | 需要密钥 | 得到什么 |
@@ -44,6 +56,8 @@ git clone <仓库地址> && cd clip-distill
 uv sync
 uv run clip-distill --help
 ```
+
+Windows 下如果 `uv sync` 遇到 TLS 断连（如 `unexpected-eof`），改用 `uv sync --system-certs` 重试，仍失败再换国内镜像，详见 [`install_failed`](docs/TROUBLESHOOTING.md#install_failed)。
 
 发布到 PyPI 后可以直接装：
 
@@ -170,12 +184,19 @@ clip-distill batch urls.txt --retry-failed             # 只补跑上次失败�
 | 微信公众号 | 图文文章 | 免费 | 无 | 仅限公开可访问的文章；访问过频会触发验证或提示环境异常 |
 | B 站 | 有字幕视频（UP 主字幕 / AI 字幕） | 免费 | 无 | 没有字幕的视频不走免费路径 |
 | B 站 | 无字幕视频 | 需密钥（自付 ASR 费用） | `ASR_API_KEY` + `ffmpeg` | 音频分片会上传到你的 ASR 服务商，时长越长费用越高 |
-| 抖音 | 公开短视频 | 免费可拿元信息与平台自带文案；完整转录需密钥 | 部分链接需 cookie；建议配 `DTK_API_URL` | 风控会返回 403，图文作品没有音轨 |
+| 抖音 | 公开短视频 | 免费可拿元信息与平台自带文案；完整转录需密钥 | 高频 / 批量推荐配 DTK（`DTK_API_URL`）；部分链接需 cookie | 零 Docker 可用 `yt-dlp + cookies.txt` 降级尝试但易 403；图文作品没有音轨 |
 | 任意平台 | 本地音视频文件 | 需密钥（自付 ASR 费用） | `ASR_API_KEY` + `ffmpeg` | 不上传整段视频，只上传抽出的低码率音频分片 |
 | 任意平台 | 自动提炼成结构化笔记 | 需密钥（自付 LLM 费用） | `LLM_API_KEY` | 不想配就用 `--prompt` 交给网页版 AI |
 | 思源笔记 | 推送入库（可选插件） | 免费 | `SIYUAN_API_URL` / `SIYUAN_TOKEN` / `SIYUAN_NOTEBOOK_ID` | 需要思源正在运行 |
 
 关于 cookie：B 站公开视频通常不需要；会员内容、收藏夹、抖音登录态需要。推荐导出 Netscape 格式的 `cookies.txt`，在 `.env` 里写 `YTDLP_COOKIES_FILE=./cookies.txt`，比让程序直接读浏览器数据库稳。Windows 上 Chrome 开着时读不到 cookie 属于已知问题，处理见 [`e_cookie_locked`](docs/TROUBLESHOOTING.md#e_cookie_locked)。
+
+### 抖音 DTK 预期（先把话说在前面）
+
+- **网页、公众号、B 站带字幕视频：零 Docker 即用**。这三类不需要安装 Docker，也不需要 DTK，`clip-distill fetch <url> --free --save` 直接抓。
+- **高频 / 批量抓抖音：推荐配 `Douyin_TikTok_Download_API`（DTK）**。首选 **Docker 一键启动**（Windows 用户注意：Docker Desktop 安装位置和镜像/数据目录建议都放 D 盘，在 Docker Desktop → Settings → Resources → Advanced → Disk image location 改到 D 盘，避免镜像和容器数据占满 C 盘）；不想用 Docker 再用**源码方式**跑，按 DTK 仓库说明安装依赖并启动。
+- 当前版本按 DTK **v4 风格接口**调用（无 Key 走 `/api/hybrid/video_data`，有 Key 走 `/api/v1/douyin/video`）：可直接用 v4 镜像，例如 `docker run -d --name dtk-v4 --restart unless-stopped -p 8080:80 evil0ctal/douyin_tiktok_download_api:V4.1.2`，或跑 v4 分支源码；然后把服务地址填入 `.env` 的 `DTK_API_URL`（上例即 `http://127.0.0.1:8080`），有鉴权再填 `DTK_API_KEY`。上游 v5 的接口已改为 `/api/v1/parse` 等新路径，不能直接对接，请用 v4 兼容版本或等适配。v4 镜像内置 cookie 可能过期，首次使用按 DTK 仓库说明换成自己的抖音登录态 cookie。
+- **不配 DTK 只能降级尝试**：程序会用 `yt-dlp + cookies.txt` 去试，抖音风控严，**容易 403**；偶尔抓几条可以碰碰运气，高频 / 批量请直接配 DTK，遇到 403 不要连续重抓。排障见 [`dtk_unreachable`](docs/TROUBLESHOOTING.md#dtk_unreachable) 与 [`e_douyin_403`](docs/TROUBLESHOOTING.md#e_douyin_403)。
 
 ## 跨 Agent 使用
 
@@ -202,6 +223,10 @@ clip-distill fetch <url> --free --prompt
 
 | 现象 | 原因 | 处理 |
 | --- | --- | --- |
+| 装不上：缺 `uv`、Python < 3.11，或 Windows `uv sync` 报 TLS `unexpected-eof` | 底座缺失或 TLS 断连 | [`install_failed`](docs/TROUBLESHOOTING.md#install_failed) |
+| 开了梯子连不上本机思源 / DTK，或提示缺 `PySocks` | 本地地址被代理接管 | [`local_proxy`](docs/TROUBLESHOOTING.md#local_proxy) |
+| 密钥报 401 / 402、填了不生效 | Key 无效 / 余额不足，或 `.env` 放错目录、值带引号空格 | [`key_invalid`](docs/TROUBLESHOOTING.md#key_invalid) |
+| 抖音抓取提示 DTK 不可用 | 服务没启动、地址不对或 DTK 版本不匹配 | [`dtk_unreachable`](docs/TROUBLESHOOTING.md#dtk_unreachable) |
 | 提示找不到 ffmpeg | 没装或没进 PATH | [`e_ffmpeg_missing`](docs/TROUBLESHOOTING.md#e_ffmpeg_missing) |
 | 视频抓不了，说没密钥 | 视频无字幕，需要云端转录 | [`e_asr_key_missing`](docs/TROUBLESHOOTING.md#e_asr_key_missing) |
 | Windows 上读不到 Chrome cookie | Chrome 运行时锁住 cookie 数据库 | [`e_cookie_locked`](docs/TROUBLESHOOTING.md#e_cookie_locked) |

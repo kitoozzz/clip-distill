@@ -69,6 +69,15 @@
 | [`E_PAID_BLOCKED`](#e_paid_blocked) | 免费模式拦住了需要付费转录的内容 | 不丢，零费用 |
 | [`E_UNSUPPORTED_TARGET`](#e_unsupported_target) | 链接或文件类型不支持 | 不丢，什么都没做 |
 
+**安装、网络与服务连通高频问题索引**（不是错误码，同样按「为什么 / 已保住什么 / 3 步解决」组织）
+
+| 现象 | 章节 |
+| --- | --- |
+| 装不上：缺 `uv`、Python < 3.11、Windows 下 `uv sync` 报 TLS `unexpected-eof` | [`install_failed`](#install_failed) |
+| 开了梯子连不上本机思源 / DTK，或提示缺 `PySocks` | [`local_proxy`](#local_proxy) |
+| 401 / 402、密钥不生效、余额不足、`.env` 放错目录 | [`key_invalid`](#key_invalid) |
+| DTK 服务未启动或不可达，或不确定要不要配 DTK | [`dtk_unreachable`](#dtk_unreachable) |
+
 ---
 
 ## e_ffmpeg_missing
@@ -284,3 +293,95 @@
 1. 确认链接能直接在浏览器里打开，并且是文章页或视频页，而不是分享跳转页、列表页、直播页。
 2. 用 `clip-distill fetch <url> --preview --json` 试探，能返回标题就说明平台被支持。
 3. 仍不支持就把内容落地成本地文件再采：视频或音频下载到本地后用本地文件模式，文字内容手动保存成 `.md` 后推送。
+
+---
+
+## 安装、网络与服务连通高频问题
+
+这一板块不是错误码，但同样按「为什么会出现 / 已保住什么 / 3 步解决法」组织，覆盖安装、代理、密钥和 DTK 四类最常见卡点。
+
+---
+
+## install_failed
+
+**为什么会出现**
+
+安装阶段还没进入抓取，最容易卡在三处：
+
+1. 没装 `uv`，或装了但当前终端找不到 `uv`（PATH 没刷新、没重开终端）。
+2. Python 版本低于 3.11（项目要求 `>=3.11`，`doctor` 会报 `python_version` 缺失，`error_code` 为 `E_PYTHON_VERSION`）。
+3. Windows 下 `uv sync` 遇到 TLS 断连，典型报错是 `unexpected-eof`、`tls handshake eof`、`error sending request`。常见于公司网络或代理做 TLS 拦截、系统根证书不被 uv 内置证书信任、或到 PyPI 线路不稳定。
+
+**已保住什么（是否丢数据）**
+
+不丢任何东西。这时还没开始采集，也没调用任何付费接口；`.env`、`notes/` 和已有缓存都不会被改动。最多只是虚拟环境没装成功，修好后重跑 `uv sync` 即可。
+
+**3 步解决法**
+
+1. 先补齐底座：执行 `uv --version` 确认 `uv` 可用，没有就按系统安装（Windows：`powershell -c "irm https://astral.sh/uv/install.ps1 | iex"`；macOS/Linux：`curl -LsSf https://astral.sh/uv/install.sh | sh`，装完重开终端）。再执行 `python --version`（或 `uv python find 3.11`），低于 3.11 就先跑 `uv python install 3.11`。
+2. Windows 遇到 TLS 断连先换证书信任方式：在项目目录执行 `uv sync --system-certs` 重试。仍失败再换国内镜像：PowerShell 执行 `$env:UV_DEFAULT_INDEX="https://pypi.tuna.tsinghua.edu.cn/simple"; uv sync`（或 `uv sync --default-index https://pypi.tuna.tsinghua.edu.cn/simple`；macOS/Linux 用 `export UV_DEFAULT_INDEX=https://pypi.tuna.tsinghua.edu.cn/simple`）。还不行就检查系统时间是否准确、暂时关掉会做 TLS 拦截的代理或安全软件，或换网络（如手机热点）。
+3. 干净重建并体检：确认路径无误后删除项目下的 `.venv`（只删虚拟环境，不动 `.env` 和 `notes/`），重新 `uv sync`，再跑 `uv run clip-distill doctor --json`，确认 `python_version` 和 `output_dir` 都是 `ok`、`ok` 为 `true`。
+
+---
+
+## local_proxy
+
+**为什么会出现**
+
+本机思源（默认 `http://127.0.0.1:6806`）和本机 DTK（如 `http://127.0.0.1:8080`）走的是本机回环地址。开着梯子或系统代理时，`HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` 可能把发往 `127.0.0.1` 的请求也塞进代理，表现成连接超时、502，或 `doctor` 里 `siyuan_api` 连接失败、DTK 解析超时，但浏览器直接打开却正常。
+
+另一种常见现象是配置了 `socks5://` 代理后，`urllib3` / `yt-dlp` 报缺少 `PySocks`（或 `Missing dependencies: PySocks`）；`httpx` 走 SOCKS 代理则需要 `socksio`。这不是密钥问题，也不是思源或 DTK 坏了。
+
+**已保住什么（是否丢数据）**
+
+不丢。本地 Markdown、缓存和已抓原文都在；失败发生在连接阶段，没有上传音频、没有产生转写或提炼费用，也不会覆盖已有文件。
+
+**3 步解决法**
+
+1. 先确认是不是代理：暂时关闭梯子或系统代理后重跑 `clip-distill doctor --json`，看 `siyuan_api` 是否恢复 `ok`、DTK 解析是否恢复；如果恢复，就按下一步让本地地址绕过代理。
+2. 让本机地址不走代理：在当前终端设置（Windows PowerShell）`$env:NO_PROXY="127.0.0.1,localhost"; $env:no_proxy="127.0.0.1,localhost"` 后重跑原命令；需要长期生效就写进系统环境变量并重开终端。抓公开外网内容仍需代理时，可以保留 `HTTP_PROXY` / `HTTPS_PROXY`，只要把 `127.0.0.1,localhost` 加进 `NO_PROXY` 即可。
+3. 确实要用 SOCKS 代理时，二选一：① 把代理切成 HTTP 代理，或对本地服务直接不用代理（推荐，最省事）；② 在项目虚拟环境里补依赖：`uv pip install PySocks socksio`，装完重跑 `clip-distill doctor --json`。若只是连本机思源或 DTK，优先用第 2 步，不必装 SOCKS 相关依赖。
+
+---
+
+## key_invalid
+
+**为什么会出现**
+
+- 服务商返回 **401**：Key 无效、被撤销、复制不完整、权限范围不对，或填错了变量（比如把 LLM 的 Key 填进了 `ASR_API_KEY`）。
+- 服务商返回 **402**：账户余额不足、免费额度用尽或未开通对应服务。
+- **`.env` 放错目录**：程序从当前运行目录往上找 `.env`，放到了子目录、桌面或用户目录下就读不到；另外真实环境变量优先级高于 `.env`（`override=False`），系统里残留的旧变量会盖掉刚改的新值。
+- **Key 带引号或空格**：从网页复制时带入引号、首尾空格、换行、中文标点，或写成 `export ASR_API_KEY=...`。
+- 思源侧则可能是 token 过期或复制错，`doctor` 里 `siyuan_api` 显示有响应但返回 HTTP 4xx。
+
+**已保住什么（是否丢数据）**
+
+不丢。原文、字幕、缓存和本地 Markdown 都还在；401/402 发生在鉴权或计费入口，不会覆盖已有笔记，也不会产生半成品文件。修好配置后通常只需重跑提炼或推送，不必重新抓取。
+
+**3 步解决法**
+
+1. 先分清类型：401/403 查 Key 是否完整、是否启用、变量有没有填错；402 去服务商后台查余额、免费额度和账单；思源看 `doctor` 里 `siyuan_api` 的 HTTP 状态码。
+2. 核对 `.env` 位置与格式：`.env` 必须和 `pyproject.toml` 同级（项目根目录），在项目根目录执行命令；一行一个变量，例如 `ASR_API_KEY=sk-xxx`，**不要加引号、不要留空格、不要写 `export`**；改完保存。然后检查系统环境变量里有没有同名旧值覆盖它。
+3. 跑 `clip-distill doctor --json`，确认对应检查（`asr_api_key` / `llm_api_key` / `siyuan_token`）变成 `ok`。若仍报 401/402，换一个新建 Key 或充值后再试；思源则回「设置 → 关于 → API token」重新复制。
+
+---
+
+## dtk_unreachable
+
+**为什么会出现**
+
+先分清**要不要 DTK**：抓公开网页、公众号、B 站带字幕视频是零 Docker 即用的，完全不需要 DTK；只有高频或批量抓抖音才推荐配置 `Douyin_TikTok_Download_API`（`doctor` 里 `dtk_api_url` 为 `missing` 不影响 `ok`）。
+
+配了 DTK 还连不上，常见原因有：DTK 服务没启动、Docker Desktop 没开、端口不对、`DTK_API_URL` 写成了别的地址；Windows 本机代理把本地请求带走（见 [`local_proxy`](#local_proxy)）；或者 DTK 版本接口不匹配（当前按 v4 风格接口调用，无 Key 走 `/api/hybrid/video_data`，有 Key 走 `/api/v1/douyin/video`；上游 v5 只提供 `/api/v1/parse` 时无法直接对接）。
+
+没配 DTK 时会降级用 `yt-dlp + cookies.txt` 尝试，抖音风控严，容易 403。
+
+**已保住什么（是否丢数据）**
+
+不丢。本地 Markdown 和缓存都在，抖音的标题、作者、时长等元信息通常已拿到；媒体没下载成功就不会上传音频，不会产生转写费用，也不会覆盖已有笔记。
+
+**3 步解决法**
+
+1. 确认是否真的需要：网页、公众号、B 站直接 `clip-distill fetch <url> --free --save --json`，不要折腾 DTK；只有抖音频繁失败再配。跑 `clip-distill doctor --json`，看 `dtk_api_url` 是否 `ok`、`ready_modes` 是否包含 `douyin_engine`。
+2. 首选 Docker 一键启动（备选源码跑）：确认 Docker Desktop 已打开；按 DTK 仓库的 Docker 方式启动，例如 v4 兼容镜像 `docker run -d --name dtk-v4 --restart unless-stopped -p 8080:80 evil0ctal/douyin_tiktok_download_api:V4.1.2`，然后浏览器打开 `http://127.0.0.1:8080/docs` 确认服务可用。**Windows 提示**：建议把 Docker Desktop 安装位置和镜像/数据目录放到 D 盘（Docker Desktop → Settings → Resources → Advanced → Disk image location 改到 D 盘），避免镜像和容器数据占满 C 盘。不想用 Docker 就按 DTK 仓库说明用源码方式跑（如 v4 分支 `pip install -r requirements.txt` 后 `python start.py`）。最后把服务地址写进 `.env` 的 `DTK_API_URL`（上例为 `http://127.0.0.1:8080`），有鉴权再填 `DTK_API_KEY`。v4 镜像内置 cookie 可能过期，首次使用按 DTK 仓库说明换成自己的抖音登录态 cookie。
+3. 回到本项目复查：重跑 `clip-distill doctor --json` 确认 `douyin_engine` 可用，再抓单条公开抖音链接测试。仍失败就查端口、本机代理（[`local_proxy`](#local_proxy)）和 DTK 版本接口是否匹配。暂时不想配 DTK 时只走降级路径：导出 `cookies.txt` 并在 `.env` 写 `YTDLP_COOKIES_FILE=./cookies.txt` 用 `yt-dlp` 尝试，遇 403 不要连续重试，按 [`e_douyin_403`](#e_douyin_403) 处理。
