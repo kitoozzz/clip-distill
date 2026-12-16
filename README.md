@@ -2,8 +2,7 @@
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-green)
-<!-- CI 徽章：把 OWNER/REPO 换成实际仓库地址后即生效 -->
-![CI](https://github.com/OWNER/REPO/actions/workflows/ci.yml/badge.svg)
+![CI](https://github.com/kitoozzz/clip-distill/actions/workflows/ci.yml/badge.svg)
 
 把公开网页、公众号文章和带字幕视频，变成干净的 Markdown 笔记。默认存本地，Obsidian 直接可用；思源笔记是可选推送插件。
 
@@ -28,11 +27,11 @@
 
 把本项目的 GitHub 地址和下面这句话一起发给 Cursor / Claude Code / Codex / Antigravity / WorkBuddy 等本地 Agent（如果已经下载到本地，在项目目录里直接发也行）：
 
-> 帮我安装并初始化这个项目 `<仓库地址>`：先问我装到哪个目录并拉取到本地；再检查 `uv` 和 Python 3.11+、执行 `uv sync`（Windows 遇 TLS 断连自动改用 `--system-certs` 或国内镜像）；装完跑 `clip-distill doctor --json`，并帮我免费试抓一篇公开网页笔记（我没给链接就先拿公开示例跑通）。跑通后再用大白话告诉我有哪些可选功能（无字幕转录、抖音 DTK、思源推送、批量大模型）、怎么安全配密钥、以及能自定义哪些提炼提示词和格式。全程不要让我把密钥发进聊天框。
+> 帮我安装并初始化这个项目 https://github.com/kitoozzz/clip-distill ：先问我装到哪个目录并拉取到本地；再检查 `uv` 和 Python 3.11+、执行 `uv sync`（Windows 遇 TLS 断连自动改用 `--system-certs` 或国内镜像）；装完跑 `clip-distill doctor --json`，并帮我免费试抓一篇公开网页笔记（我没给链接就先拿公开示例跑通）。跑通后再用大白话告诉我有哪些可选功能（无字幕转录、抖音 DTK、思源推送、批量大模型）、怎么安全配密钥、以及能自定义哪些提炼提示词和格式。全程不要让我把密钥发进聊天框。
 
 更短的一句版：
 
-> 帮我下载并装好 Clip-Distill（`<仓库地址>`），按 `SKILL.md` 的首次安装流程带我一步步配置：先跑通免费网页抓取，再让我按需选配 ASR / 抖音 DTK / 思源 / 批量 LLM，全程平实说明、别把密钥贴进聊天框。
+> 帮我下载并装好 Clip-Distill（https://github.com/kitoozzz/clip-distill），按 `SKILL.md` 的首次安装流程带我一步步配置：先跑通免费网页抓取，再让我按需选配 ASR / 抖音 DTK / 思源 / 批量 LLM，全程平实说明、别把密钥贴进聊天框。
 
 Agent 会按 [`SKILL.md`](SKILL.md) 的「首次自然语言安装与初始化流程」执行；抓网页、公众号和带字幕视频全程免费，不会提前索要任何密钥。源码方式下命令前可加 `uv run`。安装细节与 TLS 兜底见 [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md#install_failed)。
 
@@ -63,17 +62,17 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 当前从源码跑：
 
 ```bash
-git clone <仓库地址> && cd clip-distill
+git clone https://github.com/kitoozzz/clip-distill.git && cd clip-distill
 uv sync
 uv run clip-distill --help
 ```
 
 Windows 下如果 `uv sync` 遇到 TLS 断连（如 `unexpected-eof`），改用 `uv sync --system-certs` 重试，仍失败再换国内镜像，详见 [`install_failed`](docs/TROUBLESHOOTING.md#install_failed)。
 
-发布到 PyPI 后可以直接装：
+也可以直接用 `uv tool` 从 GitHub 全局安装：
 
 ```bash
-uv tool install clip-distill
+uv tool install git+https://github.com/kitoozzz/clip-distill.git
 ```
 
 源码方式下，把后文的 `clip-distill` 换成 `uv run clip-distill` 即可。

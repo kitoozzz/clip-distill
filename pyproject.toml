@@ -4,9 +4,11 @@ build-backend = "hatchling.build"
 
 [project]
 name = "clip-distill"
-version = "0.1.0"
+version = "1.0.0"
 description = "极简 Agent 原生内容采集与知识提炼工具（抖音/B站/公众号/网页 → Markdown / 思源）"
 readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "kitoozzz" }]
 requires-python = ">=3.11"
 dependencies = [
     "httpx>=0.27.0",
@@ -25,6 +27,11 @@ dev = [
 
 [project.scripts]
 clip-distill = "clip_distill.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/kitoozzz/clip-distill"
+Repository = "https://github.com/kitoozzz/clip-distill"
+Issues = "https://github.com/kitoozzz/clip-distill/issues"
 
 [dependency-groups]
 # uv 推荐的开发依赖分组：`uv sync --group dev`
