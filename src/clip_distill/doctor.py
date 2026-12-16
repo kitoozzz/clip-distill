@@ -6,16 +6,18 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sys
 import tempfile
 from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
-from clip_distill.config import Settings, is_local_url
+from clip_distill.config import Settings, is_local_url, redact_secret
 from clip_distill.errors import (
     E_COOKIE_INVALID,
     E_COOKIE_LOCKED,
@@ -350,8 +352,46 @@ def _check_siyuan(settings: Settings | None) -> list[dict[str, Any]]:
     return [token_check, notebook_check, api_check]
 
 
+def _dtk_error_fields(resp: httpx.Response) -> tuple[str, str]:
+    """从 DTK 响应体里尽量解析业务错误码与信息，并脱敏。"""
+    try:
+        payload = resp.json()
+    except ValueError:
+        return "", ""
+    if not isinstance(payload, dict):
+        return "", ""
+
+    code = ""
+    message = ""
+    error = payload.get("error")
+    if isinstance(error, dict):
+        code = str(error.get("code") or error.get("type") or "").strip()
+        message = str(
+            error.get("message") or error.get("detail") or error.get("msg") or ""
+        ).strip()
+    elif isinstance(error, str):
+        message = error.strip()
+    detail = payload.get("detail")
+    if isinstance(detail, dict):
+        code = code or str(detail.get("code") or "").strip()
+        message = message or str(
+            detail.get("message") or detail.get("msg") or detail.get("detail") or ""
+        ).strip()
+    elif isinstance(detail, str):
+        detail_text = detail.strip()
+        if re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]*", detail_text):
+            code = code or detail_text
+        else:
+            message = message or detail_text
+    code = code or str(payload.get("code") or payload.get("error_code") or "").strip()
+    message = message or str(
+        payload.get("message") or payload.get("msg") or payload.get("reason") or ""
+    ).strip()
+    return redact_secret(code), redact_secret(message)
+
+
 def _check_dtk(settings: Settings | None) -> dict[str, Any]:
-    """探测 DTK_API_URL：未配置走 yt-dlp 兜底，已配置则做一次轻量连通性检查。"""
+    """探测 DTK_API_URL：未配置提示按手册搭建，已配置则做真实连通性与鉴权检查。"""
     url = _text(settings, "dtk_api_url", "DTK_API_URL")
     if not url:
         return _check(
@@ -360,14 +400,27 @@ def _check_dtk(settings: Settings | None) -> dict[str, Any]:
             TIER_PAID,
             STATUS_MISSING,
             "抖音自托管引擎采集",
-            "未配置 DTK_API_URL（网页/公众号/B站不受影响；"
-            "高频抓抖音推荐启动 DTK，不配则走 yt-dlp 兜底）",
-            "启动 Douyin_TikTok_Download_API（推荐 Docker 一键启动或源码运行），"
-            "再在 .env 写入 DTK_API_URL（如 http://127.0.0.1:8000）；不配则走 yt-dlp 兜底",
+            "未配置 DTK_API_URL（网页/公众号/B站零 Docker 可直接用；抓抖音必配 DTK）",
+            "按 docs/dtk-setup.md 启动 Douyin_TikTok_Download_API（Docker 优先），"
+            "初始化并签发 Key 后写入 DTK_API_URL 与 DTK_API_KEY",
         )
 
+    token = _text(settings, "dtk_api_key", "DTK_API_KEY")
+    probe_url = url
+    headers: dict[str, str] | None = None
+    if token:
+        parts = urlsplit(url)
+        if parts.scheme and parts.netloc:
+            probe_url = f"{parts.scheme}://{parts.netloc}/api/v1/douyin/trending"
+        headers = {"Authorization": f"Bearer {token}"}
+
     try:
-        resp = httpx.get(url, timeout=2.0, trust_env=not is_local_url(url))
+        resp = httpx.get(
+            probe_url,
+            headers=headers,
+            timeout=2.0,
+            trust_env=not is_local_url(probe_url),
+        )
     except (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError) as exc:
         return _check(
             "dtk_api_url",
@@ -378,6 +431,32 @@ def _check_dtk(settings: Settings | None) -> dict[str, Any]:
             f"{url} 连接失败（{type(exc).__name__}）：{exc}",
             "启动 Douyin_TikTok_Download_API（推荐 Docker 一键启动或源码运行），"
             "并核对 .env 的 DTK_API_URL",
+        )
+
+    code, reason = _dtk_error_fields(resp)
+    haystack = f"{code} {reason}".lower()
+    if resp.status_code == 401 or "unauthenticated" in haystack:
+        return _check(
+            "dtk_api_url",
+            "DTK_API_URL",
+            TIER_PAID,
+            STATUS_WARN,
+            "抖音自托管引擎采集",
+            f"{url} DTK 鉴权失败（401 UNAUTHENTICATED）：可能是实例未初始化管理员账号，"
+            "或 DTK_API_KEY 无效/过期",
+            "按 docs/dtk-setup.md 完成管理员账号初始化并签发/更新 DTK_API_KEY 后重试",
+        )
+
+    if "identity_pool_exhausted" in haystack:
+        return _check(
+            "dtk_api_url",
+            "DTK_API_URL",
+            TIER_PAID,
+            STATUS_WARN,
+            "抖音自托管引擎采集",
+            f"{url} DTK 身份池为空（IDENTITY_POOL_EXHAUSTED），"
+            "未开启 browser profile 时不会自动恢复",
+            "按 docs/dtk-setup.md 导入小号 Cookie，或开启 browser profile 后重试",
         )
 
     if resp.status_code >= 500:

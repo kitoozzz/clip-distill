@@ -42,6 +42,10 @@ def clean_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.chdir(tmp_path)
     # 即使项目根目录存在真实 .env，也不允许自动加载，避免测试读到本机密钥
     monkeypatch.setattr("clip_distill.config.find_dotenv", lambda *a, **kw: "")
+    monkeypatch.setattr(
+        "clip_distill.config.default_user_env_path",
+        lambda: tmp_path / "nonexistent.env",
+    )
 
 
 def test_is_local_url() -> None:
@@ -102,6 +106,28 @@ def test_load_settings_env_file(clean_env: None, tmp_path: Path) -> None:
     settings = load_settings(env_file)
     assert settings.llm_model == "deepseek-reasoner"
     assert settings.siyuan_token == "file-token"
+
+
+def test_load_settings_external_env_file_with_env_override(
+    clean_env: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """工作区外独立密钥文件应被加载，且真实环境变量优先级更高。"""
+    external_env = tmp_path / "external" / ".env"
+    external_env.parent.mkdir()
+    external_env.write_text(
+        "LLM_MODEL=deepseek-reasoner\n"
+        "SIYUAN_TOKEN=external-token\n"
+        "DTK_API_URL=http://127.0.0.1:8888\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("clip_distill.config.default_user_env_path", lambda: external_env)
+    monkeypatch.setenv("LLM_MODEL", "env-model")
+
+    settings = load_settings()
+
+    assert settings.llm_model == "env-model"
+    assert settings.siyuan_token == "external-token"
+    assert settings.dtk_api_url == "http://127.0.0.1:8888"
 
 
 def test_redact_secret() -> None:

@@ -75,6 +75,10 @@ def clean_session_cache() -> Iterator[None]:
 def minimal_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """模拟干净环境：没有密钥、没有思源配置，输出目录落在临时目录。"""
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        "clip_distill.config.default_user_env_path",
+        lambda: tmp_path / "nonexistent.env",
+    )
     monkeypatch.setenv("OUTPUT_DIR", str(tmp_path / "notes"))
     for key in (
         "ASR_API_KEY",

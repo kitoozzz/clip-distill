@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from clip_distill.cache import read_text_cache, write_text_cache
-from clip_distill.config import Settings, is_local_url
+from clip_distill.config import Settings, is_local_url, redact_secret
 from clip_distill.errors import E_DOUYIN_403, E_NO_MEDIA, ClipError
 from clip_distill.models import ExtractResult
 
@@ -37,6 +37,13 @@ AUDIO_ONLY_NOTE = "仅获取音频，未分析视频画面"
 PREVIEW_CHARS = 300
 _AWEME_PATH_RE = re.compile(r"/(?:video|note|slides)/(\d{8,})")
 _AWEME_PARAM_RE = re.compile(r"(?:aweme_id|item_id|modal_id)=(\d{8,})")
+_DOUYIN_HOST_RE = r"(?:[A-Za-z0-9-]+\.)*(?:douyin\.com|iesdouyin\.com)"
+_DOUYIN_URL_RE = re.compile(
+    rf"https?://{_DOUYIN_HOST_RE}(?![A-Za-z0-9.-])(?::\d+)?"
+    r"(?:[/?#][A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]*)?",
+    re.IGNORECASE,
+)
+_URL_TRAILING_PUNCT = ".,;:!?)]}"
 _REAL_ASYNC_CLIENT = httpx.AsyncClient
 
 
@@ -53,6 +60,16 @@ def _aweme_from_url(text: str) -> str:
         if match := pattern.search(text):
             return match.group(1)
     return ""
+
+
+def _extract_douyin_url(text: str) -> str:
+    """从整段抖音分享口令里抠出纯 http(s) 链接；找不到返回空串。"""
+    if not text:
+        return ""
+    match = _DOUYIN_URL_RE.search(str(text))
+    if match is None:
+        return ""
+    return match.group(0).rstrip(_URL_TRAILING_PUNCT)
 
 
 def _url_of(value: Any) -> str | None:
@@ -114,6 +131,74 @@ def _pick(payload: dict[str, Any], from_api: bool = False) -> dict[str, Any]:
     }
 
 
+def _short_reason(value: Any, limit: int = 200) -> str:
+    """把错误字段压成单行短文本，非标量一律忽略。"""
+    if value is None or isinstance(value, (dict, list)):
+        return ""
+    return " ".join(str(value).split())[:limit]
+
+
+def _parse_dtk_error(response: httpx.Response) -> tuple[str, str]:
+    """解析 DTK 错误响应里的业务错误码与信息，兼容多种字段并统一脱敏。"""
+    payload: Any = None
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = None
+
+    code = ""
+    message = ""
+    if isinstance(payload, dict):
+        error = payload.get("error")
+        if isinstance(error, dict):
+            code = _short_reason(error.get("code")) or _short_reason(error.get("type"))
+            message = (
+                _short_reason(error.get("message"))
+                or _short_reason(error.get("detail"))
+                or _short_reason(error.get("msg"))
+            )
+        elif isinstance(error, str):
+            error_text = _short_reason(error)
+            if error_text and re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]*", error_text):
+                code = error_text
+            else:
+                message = error_text
+
+        detail = payload.get("detail")
+        if isinstance(detail, dict):
+            code = code or _short_reason(detail.get("code"))
+            message = (
+                message
+                or _short_reason(detail.get("message"))
+                or _short_reason(detail.get("msg"))
+                or _short_reason(detail.get("detail"))
+            )
+        elif detail is not None and not message:
+            detail_text = _short_reason(detail)
+            if not code and re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]*", detail_text):
+                code = detail_text
+            else:
+                message = detail_text
+
+        code = (
+            code
+            or _short_reason(payload.get("code"))
+            or _short_reason(payload.get("error_code"))
+        )
+        message = (
+            message
+            or _short_reason(payload.get("message"))
+            or _short_reason(payload.get("msg"))
+            or _short_reason(payload.get("reason"))
+        )
+    elif isinstance(payload, str):
+        message = _short_reason(payload)
+
+    if not message and payload is None:
+        message = _short_reason(response.text)
+    return redact_secret(code), redact_secret(message)
+
+
 def _as_douyin_error(err: ClipError) -> ClipError:
     """yt-dlp / httpx 的原始 403 统一翻译成抖音专属错误码。"""
     if err.code == E_DOUYIN_403:
@@ -158,15 +243,49 @@ async def _call_dtk(
             response = await dtk_client.get(endpoint, params=params, headers=headers, timeout=30)
             response.raise_for_status()
         except httpx.HTTPStatusError as err:
-            if err.response.status_code in (401, 403):
+            status = err.response.status_code
+            code, reason = _parse_dtk_error(err.response)
+            haystack = f"{code} {reason}".lower()
+            if status == 401 or "unauthenticated" in haystack:
                 raise ClipError(
                     E_DOUYIN_403,
-                    f"抖音接口拒绝访问（HTTP {err.response.status_code}）",
+                    "DTK 鉴权失败（401 UNAUTHENTICATED）：可能是实例未初始化管理员账号，"
+                    "或 DTK_API_KEY 无效/过期",
+                    "按 docs/dtk-setup.md 完成管理员账号初始化并签发/更新 DTK_API_KEY 后重试",
+                ) from err
+            if "identity_pool_exhausted" in haystack:
+                raise ClipError(
+                    E_NO_MEDIA,
+                    "DTK 身份池为空（IDENTITY_POOL_EXHAUSTED），未开启 browser profile "
+                    "时不会自动恢复",
+                    "按 docs/dtk-setup.md 导入小号 Cookie，或开启 browser profile 后重试",
+                ) from err
+            if "invalid_param" in haystack or "drift" in haystack:
+                raise ClipError(
+                    E_NO_MEDIA,
+                    "DTK 参数或 UA 指纹不匹配（INVALID_PARAM，注意 DTK 内置指纹最高到 "
+                    "Chrome/154，容差 <= 2 个大版本）",
+                    "按 docs/dtk-setup.md 导入 Cookie 时把 UA 设成 Chrome/154 后重试",
+                ) from err
+            if status in (401, 403):
+                parts = [f"HTTP {status}"]
+                if code:
+                    parts.append(code)
+                if reason and reason != code:
+                    parts.append(reason)
+                raise ClipError(
+                    E_DOUYIN_403,
+                    f"抖音接口拒绝访问（{'：'.join(parts)}）",
                     "检查 DTK_API_KEY 是否有效，或改用 yt-dlp 路径",
                 ) from err
+            detail = f"HTTP {status}"
+            if code and reason and reason != code:
+                detail = f"{detail} {code}：{reason}"
+            elif code or reason:
+                detail = f"{detail} {code or reason}"
             raise ClipError(
                 E_NO_MEDIA,
-                f"DTK 接口请求失败（HTTP {err.response.status_code}）",
+                f"DTK 接口请求失败（{detail}）",
                 "确认 DTK_API_URL 可用，或清空该项改用 yt-dlp",
             ) from err
         except httpx.HTTPError as err:
@@ -230,7 +349,8 @@ class DouyinExtractor:
     name = "douyin"
 
     def can_handle(self, target: str) -> bool:
-        host = (urlsplit(target).hostname or "").lower()
+        url = _extract_douyin_url(target) or target.strip()
+        host = (urlsplit(url).hostname or "").lower()
         return any(
             host == domain or host.endswith("." + domain) for domain in DOMAINS
         )
@@ -244,19 +364,24 @@ class DouyinExtractor:
         settings: Settings,
         client: httpx.AsyncClient,
     ) -> ExtractResult:
+        target = _extract_douyin_url(target) or target.strip()
         opts = build_ydl_opts(settings)
         dtk_url = str(getattr(settings, "dtk_api_url", "") or "").strip()
         dtk_token = str(getattr(settings, "dtk_api_key", "") or "").strip()
 
         info: dict[str, Any] = {}
         dtk_error: ClipError | None = None
-        if dtk_url and not preview:
+        if dtk_url:
             try:
                 info = await _call_dtk(dtk_url, dtk_token, target, client)
             except ClipError as err:
                 dtk_error = err
 
-        if preview or not (info.get("text") or info.get("media")):
+        dtk_has_info = any(info.values())
+        need_fallback = (
+            not dtk_has_info if preview else not (info.get("text") or info.get("media"))
+        )
+        if need_fallback:
             try:
                 info = {
                     **_pick(await extract_info_async(target, opts)),

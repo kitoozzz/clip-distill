@@ -9,19 +9,30 @@
 
 零配置就能抓公开内容；需要转录、自动提炼或推送时，再按需配置自己的密钥。
 
+## 一张表看懂 4 大平台
+
+| 平台 / 内容 | 采集技术 | Docker / Key | 费用与说明 |
+| --- | --- | --- | --- |
+| 公开网页 / 微信公众号 | `trafilatura` 直抓正文 | 零 Docker、零 Key | 免费；`--free --save` 直接抓 |
+| B 站带字幕视频 | `yt-dlp` 取字幕 | 零 Docker、零 Key | 免费；仅登录 / 会员内容需导出 `cookies.txt` |
+| B 站无字幕视频 / 本地音视频 | `yt-dlp` + `ffmpeg` + 云端 ASR | 零 Docker，仅 `ASR_API_KEY` | 按音频时长自付 ASR 费用 |
+| 抖音 | DTK v5（唯一稳定方案，必配）+ 云端 ASR（无文案时） | 需自建 DTK；`DTK_API_URL` / `DTK_API_KEY`，无文案再加 `ASR_API_KEY` | 一步步搭建见 [`docs/dtk-setup.md`](docs/dtk-setup.md)；没配 DTK 不默认拿大概率 403 的 `yt-dlp` 白试 |
+
+> 支持边界：小红书、付费专栏、强制登录墙、直播流目前不在原生支持范围，不承诺绕过。当前完整链路已在 Windows 实测通过；macOS / Linux 按同一套命令运行，欢迎反馈环境问题。
+
 - 成品样例：[`examples/sample_article.md`](examples/sample_article.md)（网页长文，零密钥）· [`examples/sample_video_audio_only.md`](examples/sample_video_audio_only.md)（带字幕视频，`coverage: audio_only`）
 - 踩坑记录：[`docs/siyuan-api-notes.md`](docs/siyuan-api-notes.md)（思源 API 实测 5 个坑）
 - 参与开发：[`CONTRIBUTING.md`](CONTRIBUTING.md)（环境、自检、Issue 模板）
 
 ## 在 AI Agent 中一句话安装
 
-把本目录放进本地 Agent 的技能目录（或在项目里直接打开），然后复制下面这句话发给 Cursor / Claude Code / Codex / Antigravity / WorkBuddy 等本地 Agent：
+把本项目的 GitHub 地址和下面这句话一起发给 Cursor / Claude Code / Codex / Antigravity / WorkBuddy 等本地 Agent（如果已经下载到本地，在项目目录里直接发也行）：
 
-> 帮我安装并初始化 Clip-Distill：先检查 `uv` 和 Python 3.11+，缺了就装；在项目目录执行 `uv sync`，Windows 下如果 TLS 断连（如 `unexpected-eof`）就改用 `uv sync --system-certs` 或国内镜像重试；装完运行 `clip-distill doctor --json`，再用这条公开网页 <url> 帮我生成第一篇笔记（`--free --save`）。需要密钥时先别向我要，先告诉我为什么需要、去哪拿、要不要花钱。
+> 帮我安装并初始化这个项目 `<仓库地址>`：先问我装到哪个目录并拉取到本地；再检查 `uv` 和 Python 3.11+、执行 `uv sync`（Windows 遇 TLS 断连自动改用 `--system-certs` 或国内镜像）；装完跑 `clip-distill doctor --json`，并帮我免费试抓一篇公开网页笔记（我没给链接就先拿公开示例跑通）。跑通后再用大白话告诉我有哪些可选功能（无字幕转录、抖音 DTK、思源推送、批量大模型）、怎么安全配密钥、以及能自定义哪些提炼提示词和格式。全程不要让我把密钥发进聊天框。
 
 更短的一句版：
 
-> 帮我装好 Clip-Distill 并抓第一篇网页笔记：先查 `uv` 和 Python 3.11+，`uv sync` 遇 Windows TLS 断连自动切 `--system-certs` 或国内镜像，装完跑 `clip-distill doctor --json`，再拿我给的公开网页跑 `clip-distill fetch <url> --free --save`。
+> 帮我下载并装好 Clip-Distill（`<仓库地址>`），按 `SKILL.md` 的首次安装流程带我一步步配置：先跑通免费网页抓取，再让我按需选配 ASR / 抖音 DTK / 思源 / 批量 LLM，全程平实说明、别把密钥贴进聊天框。
 
 Agent 会按 [`SKILL.md`](SKILL.md) 的「首次自然语言安装与初始化流程」执行；抓网页、公众号和带字幕视频全程免费，不会提前索要任何密钥。源码方式下命令前可加 `uv run`。安装细节与 TLS 兜底见 [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md#install_failed)。
 
@@ -97,7 +108,7 @@ clip-distill fetch <url> --preview
 
 ### 4. 可选：接入思源
 
-在 `.env` 里填 `SIYUAN_API_URL`、`SIYUAN_TOKEN`、`SIYUAN_NOTEBOOK_ID` 后：
+在工作区外 `~/.config/clip-distill/.env`（或项目 `.env`）里填 `SIYUAN_API_URL`、`SIYUAN_TOKEN`、`SIYUAN_NOTEBOOK_ID` 后：
 
 ```bash
 clip-distill push ./notes/<文件名>.md --dir "01 待分类"
@@ -176,27 +187,32 @@ clip-distill batch urls.txt --retry-failed             # 只补跑上次失败�
 - **其余参数**：`--out` 换输出目录，`--template` 选提炼模板（默认 tutorial），`--overflow` 选超长处理（默认 error），`--push-dir` 指定思源目录（配了 `SIYUAN_TOKEN` 才会推），`--concurrency` 设并发数（默认 4；平台内串行，平台间并发）。
 - **`--json`**：打印机器可读汇总，含目标总数、完成 / 跳过 / 失败 / 暂停四档计数、已熔断平台、`state_file` 与 `report_path`，逐条明细在 `items` 里。
 
-## 平台能力矩阵
+## 抖音 DTK 怎么配（必配）
 
-| 平台 | 内容类型 | 免费 / 需密钥 | 所需凭据 | 已知限制 |
-| --- | --- | --- | --- | --- |
-| 公开网页、博客 | 图文正文 | 免费 | 无 | 需要登录、强反爬、付费墙的页面抓不到 |
-| 微信公众号 | 图文文章 | 免费 | 无 | 仅限公开可访问的文章；访问过频会触发验证或提示环境异常 |
-| B 站 | 有字幕视频（UP 主字幕 / AI 字幕） | 免费 | 无 | 没有字幕的视频不走免费路径 |
-| B 站 | 无字幕视频 | 需密钥（自付 ASR 费用） | `ASR_API_KEY` + `ffmpeg` | 音频分片会上传到你的 ASR 服务商，时长越长费用越高 |
-| 抖音 | 公开短视频 | 免费可拿元信息与平台自带文案；完整转录需密钥 | 高频 / 批量推荐配 DTK（`DTK_API_URL`）；部分链接需 cookie | 零 Docker 可用 `yt-dlp + cookies.txt` 降级尝试但易 403；图文作品没有音轨 |
-| 任意平台 | 本地音视频文件 | 需密钥（自付 ASR 费用） | `ASR_API_KEY` + `ffmpeg` | 不上传整段视频，只上传抽出的低码率音频分片 |
-| 任意平台 | 自动提炼成结构化笔记 | 需密钥（自付 LLM 费用） | `LLM_API_KEY` | 不想配就用 `--prompt` 交给网页版 AI |
-| 思源笔记 | 推送入库（可选插件） | 免费 | `SIYUAN_API_URL` / `SIYUAN_TOKEN` / `SIYUAN_NOTEBOOK_ID` | 需要思源正在运行 |
+抖音只认 **DTK v5** 稳定方案：按 [`docs/dtk-setup.md`](docs/dtk-setup.md) 启动服务（Docker 优先，Windows 数据目录放 D 盘）→ 初始化管理员 → 签发 Key → 导入**小号** Cookie / 身份池（UA 用 Chrome/154）→ 用 `/api/v1/douyin/trending` 自检。配置写进工作区外 `~/.config/clip-distill/.env` 的 `DTK_API_URL` 与 `DTK_API_KEY`，跑 `clip-distill doctor --json` 看到 `douyin_engine` 即生效。
 
-关于 cookie：B 站公开视频通常不需要；会员内容、收藏夹、抖音登录态需要。推荐导出 Netscape 格式的 `cookies.txt`，在 `.env` 里写 `YTDLP_COOKIES_FILE=./cookies.txt`，比让程序直接读浏览器数据库稳。Windows 上 Chrome 开着时读不到 cookie 属于已知问题，处理见 [`e_cookie_locked`](docs/TROUBLESHOOTING.md#e_cookie_locked)。
+关于 cookie：B 站公开视频通常不需要；会员内容、收藏夹、抖音登录态需要。推荐导出 Netscape 格式的 `cookies.txt` 后写 `YTDLP_COOKIES_FILE=./cookies.txt`。Windows 上 `YTDLP_COOKIES_FROM_BROWSER` 保持留空（填 `chrome` 必报锁库），Chrome v20 的 App-Bound 加密无法外部解密、不要复制 Chrome Profile 目录；详见 [`e_cookie_locked`](docs/TROUBLESHOOTING.md#e_cookie_locked)。
 
-### 抖音 DTK 预期（先把话说在前面）
+## 接 Agent 后的提炼成本策略
 
-- **网页、公众号、B 站带字幕视频：零 Docker 即用**。这三类不需要安装 Docker，也不需要 DTK，`clip-distill fetch <url> --free --save` 直接抓。
-- **高频 / 批量抓抖音：推荐配 `Douyin_TikTok_Download_API`（DTK）**。首选 **Docker 一键启动**（Windows 用户注意：Docker Desktop 安装位置和镜像/数据目录建议都放 D 盘，在 Docker Desktop → Settings → Resources → Advanced → Disk image location 改到 D 盘，避免镜像和容器数据占满 C 盘）；不想用 Docker 再用**源码方式**跑，按 DTK 仓库说明安装依赖并启动。
-- 当前版本按 DTK **v4 风格接口**调用（无 Key 走 `/api/hybrid/video_data`，有 Key 走 `/api/v1/douyin/video`）：可直接用 v4 镜像，例如 `docker run -d --name dtk-v4 --restart unless-stopped -p 8080:80 evil0ctal/douyin_tiktok_download_api:V4.1.2`，或跑 v4 分支源码；然后把服务地址填入 `.env` 的 `DTK_API_URL`（上例即 `http://127.0.0.1:8080`），有鉴权再填 `DTK_API_KEY`。上游 v5 的接口已改为 `/api/v1/parse` 等新路径，不能直接对接，请用 v4 兼容版本或等适配。v4 镜像内置 cookie 可能过期，首次使用按 DTK 仓库说明换成自己的抖音登录态 cookie。
-- **不配 DTK 只能降级尝试**：程序会用 `yt-dlp + cookies.txt` 去试，抖音风控严，**容易 403**；偶尔抓几条可以碰碰运气，高频 / 批量请直接配 DTK，遇到 403 不要连续重抓。排障见 [`dtk_unreachable`](docs/TROUBLESHOOTING.md#dtk_unreachable) 与 [`e_douyin_403`](docs/TROUBLESHOOTING.md#e_douyin_403)。
+采集和提炼分开算账：
+
+- **单篇 + 当前模型便宜、上下文吃得下**：让当前 Agent 直接按 `templates/*.md` 的模板读原文、提炼并写回笔记，不必配置 `LLM_API_KEY`，省掉额外的大模型费用。
+- **当前模型较贵，或一次多篇 / 超长正文 / 批量无人值守**：Agent 会先问你是否改配便宜的外部 LLM（如 DeepSeek，`LLM_API_BASE` + `LLM_API_KEY` + `LLM_MODEL`），确认后再走 `clip-distill distill` 或 `clip-distill batch --distill --allow-paid`；未经同意不会调用付费 LLM。
+- **不想配任何 LLM**：用 `--prompt` 导出干净原文和提炼指令，交给网页版 AI 或自己整理。
+
+## 按你的习惯定制
+
+跑通第一篇笔记后，以下几处都可以按你自己的工作流修改，也可以直接用自然语言让 Agent 帮你改：
+
+- **提炼提示词与笔记格式**：内置 `templates/tutorial.md`（实操教程）、`templates/analysis.md`（观点拆解）、`templates/article.md`（深度长文）三套模板。直接编辑这些 Markdown 文件即可修改提炼维度、语气和标题结构，也可以告诉 Agent「按我习惯的格式改一下模板」。
+- **保存目录（对接 Obsidian）**：在 `~/.config/clip-distill/.env` 里设置 `OUTPUT_DIR=<你的 Obsidian Vault 文件夹>`，或每次运行时传 `--out <目录>`，抓完就能直接在 Obsidian 里看到。
+- **超长文与归档习惯**：`distill` / `batch` 支持 `--overflow error|save-raw|chunk` 控制超长文怎么处理；推思源时用 `--dir` 指定目录，不确定时默认进 `01 待分类`。
+
+## 升级与彻底卸载
+
+- **升级**：进入项目目录执行 `git pull && uv sync`（Windows 遇 TLS 断连加 `--system-certs`）。
+- **卸载**：本项目不往系统乱写注册表或全局配置。直接删掉项目文件夹和 `~/.config/clip-distill/.env` 即可彻底清理（你自己的 `notes/` 笔记目录记得先备份）；如果额外搭了抖音 DTK，在 DTK 目录执行 `docker compose -p dtk -f docker/compose.yml down -v` 即可连同容器与数据卷一并移除。
 
 ## 跨 Agent 使用
 
@@ -217,7 +233,8 @@ clip-distill fetch <url> --free --prompt
 - **留在本地**：网页与公众号正文抓取、字幕下载、Markdown 写入、按 `source_key` 去重。cookie 只在本机读取，随请求发往目标网站，不经过本项目的任何服务器。
 - **会发到云端**：开启语音转录时，音频分片发到你配置的 ASR 服务商；批量提炼时，原文发到你配置的 LLM 服务商；推送时，笔记发到你自己的思源地址。
 - **不会发生**：本项目没有中转服务器，没有账号体系，不收集遥测数据。
-- **请自己保管**：`cookies.txt` 等同于登录凭证，只放本机，不要提交到 Git，不要发给别人。不想有任何云端调用时，只用 `--free`。
+- **密钥最佳实践**：优先把 Key / Token 放到工作区外 `~/.config/clip-distill/.env`（Windows 为 `%USERPROFILE%\.config\clip-distill\.env`），或只在自己终端里临时注入（如 PowerShell 先 `$env:ASR_API_KEY="..."` 再亲自运行命令，关终端即销毁）。**绝不把密钥、Token、Cookie 粘进聊天框**，进了就算已泄露，必须立刻吊销重发；不要用 `setx` 写全局系统环境变量；每个 Key 最小权限、可单独吊销并定期轮换。Agent 只允许跑 `clip-distill doctor --json` 验活，不读取、不打印 `.env` 原文。
+- **Cookie 安全**：只放本机、不提交 Git、不发给别人，等同登录凭证；用**小号**导出并检查过期时间（`expires_at`）。Windows 上 `YTDLP_COOKIES_FROM_BROWSER` 留空，改用导出的 `cookies.txt` 和 `YTDLP_COOKIES_FILE`；不要复制或指向 Chrome Profile 目录（Chrome v20 App-Bound 加密无法外部解密）。不想有任何云端调用时，只用 `--free`。
 
 ## 常见坑速查
 
@@ -226,7 +243,7 @@ clip-distill fetch <url> --free --prompt
 | 装不上：缺 `uv`、Python < 3.11，或 Windows `uv sync` 报 TLS `unexpected-eof` | 底座缺失或 TLS 断连 | [`install_failed`](docs/TROUBLESHOOTING.md#install_failed) |
 | 开了梯子连不上本机思源 / DTK，或提示缺 `PySocks` | 本地地址被代理接管 | [`local_proxy`](docs/TROUBLESHOOTING.md#local_proxy) |
 | 密钥报 401 / 402、填了不生效 | Key 无效 / 余额不足，或 `.env` 放错目录、值带引号空格 | [`key_invalid`](docs/TROUBLESHOOTING.md#key_invalid) |
-| 抖音抓取提示 DTK 不可用 | 服务没启动、地址不对或 DTK 版本不匹配 | [`dtk_unreachable`](docs/TROUBLESHOOTING.md#dtk_unreachable) |
+| 抖音抓取提示 DTK 不可用 / 401 / 身份池为空 / UA drift | 服务没启动、管理员未初始化、Key 无效、身份池为空或 UA 超过 Chrome/154 | [`dtk_unreachable`](docs/TROUBLESHOOTING.md#dtk_unreachable)、[`docs/dtk-setup.md`](docs/dtk-setup.md) |
 | 提示找不到 ffmpeg | 没装或没进 PATH | [`e_ffmpeg_missing`](docs/TROUBLESHOOTING.md#e_ffmpeg_missing) |
 | 视频抓不了，说没密钥 | 视频无字幕，需要云端转录 | [`e_asr_key_missing`](docs/TROUBLESHOOTING.md#e_asr_key_missing) |
 | Windows 上读不到 Chrome cookie | Chrome 运行时锁住 cookie 数据库 | [`e_cookie_locked`](docs/TROUBLESHOOTING.md#e_cookie_locked) |
@@ -243,6 +260,7 @@ clip-distill fetch <url> --free --prompt
 
 - [`SKILL.md`](SKILL.md)：Agent 调度规范、三条铁律、落库约定
 - [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md)：结构化排障手册
+- [`docs/dtk-setup.md`](docs/dtk-setup.md)：抖音 DTK v5 搭建、Cookie/UA 与自检指南
 - [`docs/siyuan-api-notes.md`](docs/siyuan-api-notes.md)：思源 API 实测踩坑指南
 - [`examples/`](examples/)：两篇可直接对照的成品样例
 - [`CONTRIBUTING.md`](CONTRIBUTING.md)：环境搭建、自检项与 Issue 模板

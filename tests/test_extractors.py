@@ -23,7 +23,7 @@ from clip_distill.errors import (
 from clip_distill.extractors import base as xbase
 from clip_distill.extractors import douyin, extract_one
 from clip_distill.extractors.bilibili import BilibiliExtractor
-from clip_distill.extractors.douyin import DouyinExtractor, _aweme_from_url
+from clip_distill.extractors.douyin import DouyinExtractor, _aweme_from_url, _extract_douyin_url
 from clip_distill.extractors.web import WebExtractor
 
 ARTICLE_HTML = """<html><head><title>公开文章标题</title></head><body>
@@ -285,3 +285,149 @@ def test_douyin_aweme_id_from_url() -> None:
     )
     assert _aweme_from_url("https://v.douyin.com/abcDEF/") == ""
     assert douyin.DOMAINS[0] == "douyin.com"
+
+
+def test_extract_douyin_url_from_share_text() -> None:
+    share = (
+        "4.89 复制打开抖音，看看【示例作者】的作品 "
+        "https://v.douyin.com/iRNBho6u/ 复制此链接，打开Dou音搜索"
+    )
+    assert _extract_douyin_url(share) == "https://v.douyin.com/iRNBho6u/"
+    assert _extract_douyin_url(
+        "看看 https://www.douyin.com/video/7300000000000000001。"
+    ) == "https://www.douyin.com/video/7300000000000000001"
+    assert _extract_douyin_url("https://v.douyin.com/iRNBho6u/...") == (
+        "https://v.douyin.com/iRNBho6u/"
+    )
+    assert _extract_douyin_url("https://example.com/a") == ""
+    assert _extract_douyin_url("") == ""
+
+    extractor = DouyinExtractor()
+    assert extractor.can_handle(share) is True
+    assert extractor.can_handle("https://v.douyin.com/iRNBho6u/") is True
+    assert extractor.can_handle("https://example.com/a") is False
+
+
+def test_douyin_preview_prefers_dtk_and_skips_ytdlp(tmp_path: Path) -> None:
+    share = (
+        "4.89 复制打开抖音，看看【示例作者】的作品 "
+        "https://v.douyin.com/iRNBho6u/ 复制此链接"
+    )
+    pure_url = "https://v.douyin.com/iRNBho6u/"
+    settings = _settings(
+        tmp_path,
+        dtk_api_url="http://127.0.0.1:8000",
+        dtk_api_key="dtk-key",
+    )
+    payload = {
+        "data": {
+            "aweme_id": "7300000000000000001",
+            "caption": "DTK 预览标题",
+            "author": {"nickname": "DTK 作者"},
+            "duration": 12000,
+        }
+    }
+    client = MagicMock()
+    client.get = AsyncMock(
+        return_value=httpx.Response(
+            200,
+            json=payload,
+            request=httpx.Request("GET", "http://127.0.0.1:8000/api/v1/douyin/video"),
+        )
+    )
+
+    with patch(
+        "clip_distill.extractors.douyin.extract_info_async",
+        AsyncMock(side_effect=AssertionError("DTK 预览成功时不应再调用 yt-dlp")),
+    ):
+        result = asyncio.run(
+            DouyinExtractor().extract(
+                share,
+                preview=True,
+                free_only=True,
+                settings=settings,
+                client=client,
+            )
+        )
+
+    assert result.title == "DTK 预览标题"
+    assert result.author == "DTK 作者"
+    assert result.duration == 12
+    assert result.partial is True
+    assert result.coverage == "partial"
+    assert result.url == pure_url
+    assert client.get.await_args.kwargs["params"]["url"] == pure_url
+
+
+def _run_dtk_error(status: int, payload: dict[str, object]) -> ClipError:
+    url = "http://127.0.0.1:8000/api/hybrid/video_data"
+    client = MagicMock()
+    client.get = AsyncMock(
+        return_value=httpx.Response(
+            status, json=payload, request=httpx.Request("GET", url)
+        )
+    )
+    with pytest.raises(ClipError) as exc:
+        asyncio.run(
+            douyin._call_dtk("http://127.0.0.1:8000", "", "https://v.douyin.com/x/", client)
+        )
+    return exc.value
+
+
+def test_douyin_dtk_unauthenticated_error_passthrough() -> None:
+    err = _run_dtk_error(401, {"detail": "UNAUTHENTICATED"})
+
+    assert "401 UNAUTHENTICATED" in err.message
+    assert "DTK_API_KEY" in err.message
+    assert "docs/dtk-setup.md" in err.next_step
+    assert err.code == E_DOUYIN_403
+
+
+def test_douyin_dtk_identity_pool_exhausted_error_passthrough() -> None:
+    err = _run_dtk_error(
+        400,
+        {
+            "error": {
+                "code": "IDENTITY_POOL_EXHAUSTED",
+                "message": "no available identity",
+            }
+        },
+    )
+
+    assert "IDENTITY_POOL_EXHAUSTED" in err.message
+    assert "browser profile" in err.message
+    assert "docs/dtk-setup.md" in err.next_step
+    assert "小号 Cookie" in err.next_step
+
+
+def test_douyin_dtk_invalid_param_drift_error_passthrough() -> None:
+    err = _run_dtk_error(
+        400,
+        {
+            "code": "INVALID_PARAM",
+            "message": "UA version drift exceeds tolerance",
+        },
+    )
+
+    assert "INVALID_PARAM" in err.message
+    assert "Chrome/154" in err.message
+    assert "UA" in err.next_step
+    assert "Chrome/154" in err.next_step
+    assert "docs/dtk-setup.md" in err.next_step
+
+
+def test_douyin_dtk_other_business_error_keeps_status_code_and_redacts() -> None:
+    err = _run_dtk_error(
+        400,
+        {
+            "error": {
+                "code": "expand_failed",
+                "message": "upstream failed Authorization: Bearer sk-secret-123456",
+            }
+        },
+    )
+
+    assert "HTTP 400" in err.message
+    assert "expand_failed" in err.message
+    assert "sk-secret-123456" not in err.message
+    assert "***" in err.message

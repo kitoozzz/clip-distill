@@ -38,6 +38,11 @@ def is_local_url(url: str) -> bool:
     return (hostname or "").lower() in LOCAL_HOSTNAMES
 
 
+def default_user_env_path() -> Path:
+    """工作区外的独立密钥文件路径，便于多个项目共用同一份本机凭据。"""
+    return Path.home() / ".config" / "clip-distill" / ".env"
+
+
 @dataclass
 class Settings:
     """全部运行配置，字段与 `.env.example` 一一对应。"""
@@ -96,7 +101,8 @@ def _env_path(name: str, default: str) -> Path:
 
 
 def load_settings(env_path: Path | None = None) -> Settings:
-    """加载配置：可指定 `.env` 路径，缺省则自动找当前目录及上层的 `.env`。
+    """加载配置：可指定 `.env` 路径，缺省则依次找当前目录及上层的 `.env`
+    和工作区外独立密钥文件。
 
     已存在的真实环境变量优先级更高，`.env` 只做兜底。
     """
@@ -106,6 +112,9 @@ def load_settings(env_path: Path | None = None) -> Settings:
         found = find_dotenv(usecwd=True)
         if found:
             load_dotenv(found, override=False)
+        user_env = default_user_env_path()
+        if user_env.is_file():
+            load_dotenv(user_env, override=False)
 
     return Settings(
         asr_api_base=_env_str("ASR_API_BASE", DEFAULT_ASR_API_BASE),

@@ -111,7 +111,7 @@
 **3 步解决法**
 
 1. 先确认这条内容真的没有字幕：`clip-distill fetch <url> --preview --json` 看返回里有没有可用字幕；有字幕就不需要转录。
-2. 需要转录时，在 `.env` 里填 `ASR_API_KEY`（以及服务商地址 `ASR_API_BASE`、模型 `ASR_MODEL`），然后跑 `clip-distill doctor --json`，确认 `ready_modes` 里出现 `asr_transcribe`。
+2. 需要转录时，在工作区外 `~/.config/clip-distill/.env`（或项目 `.env`）里填 `ASR_API_KEY`（以及服务商地址 `ASR_API_BASE`、模型 `ASR_MODEL`），然后跑 `clip-distill doctor --json`，确认 `ready_modes` 里出现 `asr_transcribe`。
 3. 不想配密钥就换路线：`clip-distill fetch <url> --free --prompt` 导出原文与提炼指令，或自己把视频里的内容整理进来。
 
 ---
@@ -130,7 +130,7 @@
 
 1. 如果只是想存原文：改用 `clip-distill fetch <url> --free --save --json`，跳过提炼。
 2. 想用自己已有的 AI：改用 `clip-distill fetch <url> --free --prompt`，把导出的原文和指令粘到网页版 ChatGPT / Claude。
-3. 想全自动：在 `.env` 填 `LLM_API_KEY`（可选 `LLM_API_BASE`、`LLM_MODEL`），跑 `clip-distill doctor --json` 确认 `ready_modes` 里有 `llm_distill` 后重跑批量提炼。
+3. 想全自动：在工作区外 `~/.config/clip-distill/.env`（或项目 `.env`）填 `LLM_API_KEY`（可选 `LLM_API_BASE`、`LLM_MODEL`），跑 `clip-distill doctor --json` 确认 `ready_modes` 里有 `llm_distill` 后重跑批量提炼。
 
 ---
 
@@ -138,7 +138,7 @@
 
 **为什么会出现**
 
-这是 Windows 上最常见的一个坑。配置了 `YTDLP_COOKIES_FROM_BROWSER=chrome`（或 edge 等）时，程序要直接复制浏览器 cookie 数据库，而 Chrome 运行时会把 `...\Google\Chrome\User Data\Default\Network\Cookies` 独占锁住，复制失败，典型报错是 `Could not copy Chrome cookie database`。读不到登录态，就抓不了需要登录的页面或视频。Linux、macOS 上 Chrome 同样会加锁，只是 Windows 更严格，几乎必现。如果只是 B 站公开视频，通常不需要 cookie，可以直接跳过本节。
+这是 Windows 上最常见的一个坑。配置了 `YTDLP_COOKIES_FROM_BROWSER=chrome`（或 edge 等）时，程序 / `yt-dlp` 要直接读取或复制浏览器 cookie 数据库，而 Chrome 运行时会把 `...\Network\Cookies` 独占锁住，Windows 上**必报锁库**，典型报错是 `Could not copy Chrome cookie database`。此外 Chrome v20 引入 App-Bound 加密，cookie 无法从外部解密，复制整个 Chrome Profile 目录也拿不到登录态。读不到登录态就抓不了需要登录的页面或视频。如果只是 B 站公开视频，通常不需要 cookie，可以直接跳过本节。
 
 **已保住什么（是否丢数据）**
 
@@ -146,9 +146,9 @@
 
 **3 步解决法**
 
-1. 彻底退出浏览器：关闭所有窗口，检查右下角托盘图标，必要时在任务管理器里结束所有 `chrome.exe`（用 Edge 就结束 `msedge.exe`）。只关窗口不算退出。
-2. 导出 `cookies.txt`：重新打开浏览器，装扩展 **Get cookies.txt LOCALLY**，登录目标网站（B 站、抖音、公众号后台等），在目标站点页面点扩展的 Export，得到 Netscape 格式的 `cookies.txt`，放到项目目录下。cookie 等同于登录凭证，只放本机，不要提交到 Git，也不要发给别人，用完可以退出登录使其失效。
-3. 改用文件而不是读浏览器库：在 `.env` 里写 `YTDLP_COOKIES_FILE=./cookies.txt`，把 `YTDLP_COOKIES_FROM_BROWSER` 留空（文件优先，两者别同时配），然后重跑原命令，并用 `clip-distill doctor --json` 确认 `ytdlp_cookies_file` 状态是 `ok`。
+1. 不再折腾读浏览器库：不需要反复退出浏览器，也不要复制 Chrome Profile 目录（Chrome v20 的 App-Bound 加密无法外部解密，复制目录同样无效）。
+2. 用**小号**导出 `cookies.txt`：装扩展 **Get cookies.txt LOCALLY**，登录目标站点后在页面点扩展的 Export，得到 Netscape 格式文件；打开检查 `expires_at` 是否过期。cookie 等同于登录凭证，只放本机，不要提交到 Git，也不要发给别人。
+3. 改用文件：在工作区外 `~/.config/clip-distill/.env`（或项目 `.env`）写 `YTDLP_COOKIES_FILE=./cookies.txt`，把 `YTDLP_COOKIES_FROM_BROWSER` **留空**（Windows 上填 `chrome` 必报锁库；文件优先，两者别同时配），然后重跑原命令，并用 `clip-distill doctor --json` 确认 `ytdlp_cookies_file` 状态是 `ok`。抖音 DTK 的 Cookie 导入另见 [`docs/dtk-setup.md`](dtk-setup.md)。
 
 ---
 
@@ -174,7 +174,7 @@
 
 **为什么会出现**
 
-抖音的媒体 CDN 有防盗链，下载音频或视频时必须带正确的 `Referer` 和 `User-Agent`；接口侧还有风控，短时间多次请求、IP 异常、cookie 缺失都会返回 403。抖音的接口和字段也经常变。
+抖音的媒体 CDN 有防盗链，下载时必须带正确的 `Referer` 和 `User-Agent`；接口侧还有风控，短时间多次请求、IP 异常、cookie 缺失都会返回 403。若走 DTK，返回 401/403 还可能是管理员未初始化（`401 UNAUTHENTICATED`）或 `DTK_API_KEY` 无效/过期。抖音风控严，**DTK 是唯一稳定方案**；没配 DTK 时用 `yt-dlp` 直试大概率也是 403，不要默认连续重抓。
 
 **已保住什么（是否丢数据）**
 
@@ -182,9 +182,9 @@
 
 **3 步解决法**
 
-1. 先重跑一次，间隔几十秒，避免连续触发风控；确认命令是抓单条链接而不是整批并发。
-2. 导出抖音登录态的 `cookies.txt`（方法见 [`e_cookie_locked`](#e_cookie_locked)），在 `.env` 写 `YTDLP_COOKIES_FILE=./cookies.txt` 后重跑。
-3. 仍不行就换采集通道：配置自托管的 Douyin_TikTok_Download_API（`DTK_API_URL`，有鉴权时加 `DTK_API_KEY`），或把视频下载到本地后用本地文件模式采集。
+1. 先别重试，确认采集通道：如果已配 DTK，先请求 `/api/v1/douyin/trending` 自检服务是否正常；返回 401 UNAUTHENTICATED 时去 DTK 后台确认管理员已初始化、Key 有效，步骤见 [`docs/dtk-setup.md`](dtk-setup.md)。
+2. 还没配 DTK 时，不再拿 `yt-dlp` 白试：直接按 [`docs/dtk-setup.md`](dtk-setup.md) 搭好 DTK v5，并导入**小号** Cookie 或开启 browser profile；导入/切换 UA 一律用 **Chrome/154**（超过 Chrome/154 会触发 `INVALID_PARAM` / drift 校验）。Windows 上 `YTDLP_COOKIES_FROM_BROWSER` 留空，改用 `YTDLP_COOKIES_FILE`；Chrome v20 App-Bound 无法外部解密，不要复制 Chrome Profile 目录。
+3. 若仍 403：确认身份池没有耗尽（`IDENTITY_POOL_EXHAUSTED` 在没有 browser profile 时不会 10 秒后自动恢复，需补小号 Cookie 或开启 browser profile）、确认 Cookie 未过期（看 `expires_at`）、放慢频率并单条重试；也可先把视频下载到本地，再用本地文件模式采集。
 
 ---
 
@@ -255,7 +255,7 @@
 **3 步解决法**
 
 1. 打开思源笔记，确认「设置 → 关于」里的 API 地址和端口，本机默认是 `http://127.0.0.1:6806`。
-2. 在 `.env` 里核对 `SIYUAN_API_URL`、`SIYUAN_TOKEN`（思源「设置 → 关于 → API token」）、`SIYUAN_NOTEBOOK_ID` 三项，跑 `clip-distill doctor --json`，确认 `checks` 里 `siyuan_token` 和 `siyuan_api` 都是 `ok`。
+2. 在工作区外 `~/.config/clip-distill/.env`（或项目 `.env`）里核对 `SIYUAN_API_URL`、`SIYUAN_TOKEN`（思源「设置 → 关于 → API token」）、`SIYUAN_NOTEBOOK_ID` 三项，跑 `clip-distill doctor --json`，确认 `checks` 里 `siyuan_token` 和 `siyuan_api` 都是 `ok`。
 3. 重跑 `clip-distill push <md> --dir "<目录>" --json`；JSON 里 `result` 是 `skipped` 说明这篇早就推过了，不用重复推。
 
 ---
@@ -274,7 +274,7 @@
 
 1. 先确认真的需要转录：`clip-distill fetch <url> --preview --json` 看有没有字幕或文案；有的话直接 `--free --save` 就能存。
 2. 想用自己已有的 AI：执行 `clip-distill fetch <url> --free --prompt`，把原文和指令复制到网页版 ChatGPT / Claude，全程零密钥。
-3. 你明确同意付费转录时，才去掉 `--free`：在 `.env` 填 `ASR_API_KEY`，用 `clip-distill doctor --json` 确认 `ready_modes` 里有 `asr_transcribe`，再跑 `clip-distill fetch <url> --save --json`。
+3. 你明确同意付费转录时，才去掉 `--free`：在工作区外 `~/.config/clip-distill/.env`（或项目 `.env`）填 `ASR_API_KEY`，用 `clip-distill doctor --json` 确认 `ready_modes` 里有 `asr_transcribe`，再跑 `clip-distill fetch <url> --save --json`。
 
 ---
 
@@ -361,7 +361,7 @@
 **3 步解决法**
 
 1. 先分清类型：401/403 查 Key 是否完整、是否启用、变量有没有填错；402 去服务商后台查余额、免费额度和账单；思源看 `doctor` 里 `siyuan_api` 的 HTTP 状态码。
-2. 核对 `.env` 位置与格式：`.env` 必须和 `pyproject.toml` 同级（项目根目录），在项目根目录执行命令；一行一个变量，例如 `ASR_API_KEY=sk-xxx`，**不要加引号、不要留空格、不要写 `export`**；改完保存。然后检查系统环境变量里有没有同名旧值覆盖它。
+2. 核对 `.env` 位置与格式：推荐放在工作区外 `~/.config/clip-distill/.env`（Windows 为 `%USERPROFILE%\.config\clip-distill\.env`），也可放在项目根目录（与 `pyproject.toml` 同级）；两处都读，工作区文件优先于用户级文件，真实环境变量优先级最高。一行一个变量，例如 `ASR_API_KEY=sk-xxx`，**不要加引号、不要留空格、不要写 `export`**；改完保存。不要读取或打印 `.env` 原文，也不要写进全局系统环境变量（禁止 `setx`）。
 3. 跑 `clip-distill doctor --json`，确认对应检查（`asr_api_key` / `llm_api_key` / `siyuan_token`）变成 `ok`。若仍报 401/402，换一个新建 Key 或充值后再试；思源则回「设置 → 关于 → API token」重新复制。
 
 ---
@@ -370,11 +370,17 @@
 
 **为什么会出现**
 
-先分清**要不要 DTK**：抓公开网页、公众号、B 站带字幕视频是零 Docker 即用的，完全不需要 DTK；只有高频或批量抓抖音才推荐配置 `Douyin_TikTok_Download_API`（`doctor` 里 `dtk_api_url` 为 `missing` 不影响 `ok`）。
+先分清**要不要 DTK**：抓公开网页、公众号、B 站带字幕视频是零 Docker、零 Key 即用的，完全不需要 DTK；**只有抖音必须配 DTK**（`doctor` 里 `dtk_api_url` 为 `missing` 不影响基础免费 `ok`，但抖音没有 DTK 就会大概率 403）。
 
-配了 DTK 还连不上，常见原因有：DTK 服务没启动、Docker Desktop 没开、端口不对、`DTK_API_URL` 写成了别的地址；Windows 本机代理把本地请求带走（见 [`local_proxy`](#local_proxy)）；或者 DTK 版本接口不匹配（当前按 v4 风格接口调用，无 Key 走 `/api/hybrid/video_data`，有 Key 走 `/api/v1/douyin/video`；上游 v5 只提供 `/api/v1/parse` 时无法直接对接）。
+配了 DTK v5 还不可用，按现象分几类：
 
-没配 DTK 时会降级用 `yt-dlp + cookies.txt` 尝试，抖音风控严，容易 403。
+- 服务根本没连上：DTK 服务没启动、Docker Desktop 没开、端口不对、`DTK_API_URL` 写错；Windows 本机代理把本地请求带走（见 [`local_proxy`](#local_proxy)）。
+- **401 UNAUTHENTICATED**：可能是实例**尚未初始化管理员账号**，不一定是 Key 填错；也可能是 `DTK_API_KEY` 无效/过期。
+- **IDENTITY_POOL_EXHAUSTED**：身份池为空或小号 Cookie 全部失效；**没有开启 browser profile 时不会 10 秒后自动恢复**，必须补导入有效 Cookie 或开启 browser profile。
+- **INVALID_PARAM（drift）**：UA 超过 DTK 内置指纹上限 **Chrome/154**（容差不超过 2 个大版本），导入或切换 UA 时直接用 Chrome/154。
+- Cookie 来源问题：Chrome v20 的 App-Bound 加密无法从外部解密，复制 Chrome Profile 目录无效；Windows 上 `YTDLP_COOKIES_FROM_BROWSER=chrome` 必报锁库，应留空并改用 `YTDLP_COOKIES_FILE`。
+
+完整搭建与逐项自检见 [`docs/dtk-setup.md`](dtk-setup.md)，服务自检端点是 `/api/v1/douyin/trending`。
 
 **已保住什么（是否丢数据）**
 
@@ -382,6 +388,6 @@
 
 **3 步解决法**
 
-1. 确认是否真的需要：网页、公众号、B 站直接 `clip-distill fetch <url> --free --save --json`，不要折腾 DTK；只有抖音频繁失败再配。跑 `clip-distill doctor --json`，看 `dtk_api_url` 是否 `ok`、`ready_modes` 是否包含 `douyin_engine`。
-2. 首选 Docker 一键启动（备选源码跑）：确认 Docker Desktop 已打开；按 DTK 仓库的 Docker 方式启动，例如 v4 兼容镜像 `docker run -d --name dtk-v4 --restart unless-stopped -p 8080:80 evil0ctal/douyin_tiktok_download_api:V4.1.2`，然后浏览器打开 `http://127.0.0.1:8080/docs` 确认服务可用。**Windows 提示**：建议把 Docker Desktop 安装位置和镜像/数据目录放到 D 盘（Docker Desktop → Settings → Resources → Advanced → Disk image location 改到 D 盘），避免镜像和容器数据占满 C 盘。不想用 Docker 就按 DTK 仓库说明用源码方式跑（如 v4 分支 `pip install -r requirements.txt` 后 `python start.py`）。最后把服务地址写进 `.env` 的 `DTK_API_URL`（上例为 `http://127.0.0.1:8080`），有鉴权再填 `DTK_API_KEY`。v4 镜像内置 cookie 可能过期，首次使用按 DTK 仓库说明换成自己的抖音登录态 cookie。
-3. 回到本项目复查：重跑 `clip-distill doctor --json` 确认 `douyin_engine` 可用，再抓单条公开抖音链接测试。仍失败就查端口、本机代理（[`local_proxy`](#local_proxy)）和 DTK 版本接口是否匹配。暂时不想配 DTK 时只走降级路径：导出 `cookies.txt` 并在 `.env` 写 `YTDLP_COOKIES_FILE=./cookies.txt` 用 `yt-dlp` 尝试，遇 403 不要连续重试，按 [`e_douyin_403`](#e_douyin_403) 处理。
+1. 先跑 `clip-distill doctor --json`，看 `dtk_api_url` 的 `detail` 与 `fix_hint`；再用浏览器或 `curl` 请求 `http://<你的 DTK 地址>/api/v1/douyin/trending`：返回榜单 JSON 说明服务与端口正常，问题在鉴权/Key；连接失败则查服务进程、端口和本机代理。是网页/公众号/B 站就直接 `clip-distill fetch <url> --free --save --json`，不要折腾 DTK。
+2. 按 [`docs/dtk-setup.md`](dtk-setup.md) 逐项对齐 DTK v5：启动服务（Docker 优先，Windows 把 Docker 镜像/数据目录放 D 盘；也可源码运行）→ 初始化管理员 → 后台签发 Key → 把服务根地址（或自定义完整接口路径）写入 `DTK_API_URL`、Key 写入 `DTK_API_KEY`（推荐放工作区外 `~/.config/clip-distill/.env`）→ 导入**小号** Cookie（检查 `expires_at`）到身份池，或开启 DTK 自己的 browser profile → UA 用 Chrome/154；不要复制 Chrome Profile 目录。
+3. 回到本项目复查：重跑 `clip-distill doctor --json` 确认 `dtk_api_url` 为 `ok` 且 `ready_modes` 含 `douyin_engine`，再抓单条公开抖音链接测试。仍报 `IDENTITY_POOL_EXHAUSTED` 就补小号 Cookie 或开启 browser profile（不要等它自动恢复）；报 `INVALID_PARAM` 就把 UA 改回 Chrome/154 后重导；报 403 按 [`e_douyin_403`](#e_douyin_403) 处理，不要连续重抓。未经用户同意不要退回 `yt-dlp` 反复试错。

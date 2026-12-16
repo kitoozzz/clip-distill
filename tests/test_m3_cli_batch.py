@@ -30,6 +30,10 @@ def _summary(**overrides: Any) -> dict[str, Any]:
 def batch_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """干净环境：密钥清空、输出目录落在临时目录，链接清单先准备好。"""
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        "clip_distill.config.default_user_env_path",
+        lambda: tmp_path / "nonexistent.env",
+    )
     monkeypatch.setenv("OUTPUT_DIR", str(tmp_path / "notes"))
     for key in ("ASR_API_KEY", "LLM_API_KEY", "SIYUAN_TOKEN", "SIYUAN_NOTEBOOK_ID"):
         monkeypatch.setenv(key, "")

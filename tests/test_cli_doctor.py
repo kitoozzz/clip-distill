@@ -21,6 +21,10 @@ BASE_DIR_ENV_KEY = "OUTPUT_DIR"
 def minimal_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """模拟新用户机器：没有 ffmpeg、没有任何密钥、没有思源，也不能联网。"""
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        "clip_distill.config.default_user_env_path",
+        lambda: tmp_path / "nonexistent.env",
+    )
     monkeypatch.setenv("PATH", str(tmp_path / "no-bin"))
     monkeypatch.setenv(BASE_DIR_ENV_KEY, str(tmp_path / "notes"))
     for key in (
@@ -89,7 +93,8 @@ def test_dtk_missing_reports_missing_with_setup_hint(minimal_env: Path) -> None:
     check = {item["name"]: item for item in report["checks"]}["dtk_api_url"]
     assert check["status"] == "missing"
     assert "未配置 DTK_API_URL" in check["detail"]
-    assert "yt-dlp" in check["detail"]
+    assert "抓抖音必配 DTK" in check["detail"]
+    assert "docs/dtk-setup.md" in check["fix_hint"]
     assert "DTK_API_URL" in check["fix_hint"]
     assert "douyin_engine" not in report["ready_modes"]
 
@@ -138,6 +143,93 @@ def test_dtk_configured_unreachable_reports_warn(
     assert "ConnectError" in check["detail"]
     assert "Docker" in check["fix_hint"]
     assert "DTK_API_URL" in check["fix_hint"]
+    assert "douyin_engine" not in report["ready_modes"]
+
+
+def test_dtk_401_unauthorized_reports_warn_with_setup_hint(
+    minimal_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DTK_API_URL", "http://127.0.0.1:8000/api/v1/douyin/video")
+    monkeypatch.setenv("DTK_API_KEY", "bad-key")
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    def fake_get(url: str, **kwargs: Any) -> httpx.Response:
+        calls.append((url, kwargs))
+        return httpx.Response(
+            401,
+            json={"error": {"code": "UNAUTHENTICATED", "message": "invalid token"}},
+            request=httpx.Request("GET", url),
+        )
+
+    monkeypatch.setattr(doctor.httpx, "get", fake_get)
+
+    report = doctor.run_doctor(load_settings())
+    check = {item["name"]: item for item in report["checks"]}["dtk_api_url"]
+
+    assert check["status"] == "warn"
+    assert "401" in check["detail"]
+    assert "UNAUTHENTICATED" in check["detail"]
+    assert "DTK_API_KEY" in check["detail"]
+    assert "docs/dtk-setup.md" in check["fix_hint"]
+    assert "douyin_engine" not in report["ready_modes"]
+    assert calls[0][0] == "http://127.0.0.1:8000/api/v1/douyin/trending"
+    assert calls[0][1]["headers"] == {"Authorization": "Bearer bad-key"}
+    assert calls[0][1]["trust_env"] is False
+
+
+def test_dtk_with_api_key_probes_trending_and_reports_ok(
+    minimal_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DTK_API_URL", "http://127.0.0.1:8000/api/v1/douyin/video")
+    monkeypatch.setenv("DTK_API_KEY", "good-key")
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    def fake_get(url: str, **kwargs: Any) -> httpx.Response:
+        calls.append((url, kwargs))
+        return httpx.Response(200, json={"data": []}, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(doctor.httpx, "get", fake_get)
+
+    report = doctor.run_doctor(load_settings())
+    check = {item["name"]: item for item in report["checks"]}["dtk_api_url"]
+
+    assert check["status"] == "ok"
+    assert "douyin_engine" in report["ready_modes"]
+    assert calls[0][0] == "http://127.0.0.1:8000/api/v1/douyin/trending"
+    assert calls[0][1]["headers"] == {"Authorization": "Bearer good-key"}
+    assert calls[0][1]["trust_env"] is False
+
+
+def test_dtk_identity_pool_exhausted_reports_warn(
+    minimal_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DTK_API_URL", "http://127.0.0.1:8000")
+
+    def fake_get(url: str, **kwargs: Any) -> httpx.Response:
+        return httpx.Response(
+            400,
+            json={
+                "error": {
+                    "code": "IDENTITY_POOL_EXHAUSTED",
+                    "message": "no available identity",
+                }
+            },
+            request=httpx.Request("GET", url),
+        )
+
+    monkeypatch.setattr(doctor.httpx, "get", fake_get)
+
+    report = doctor.run_doctor(load_settings())
+    check = {item["name"]: item for item in report["checks"]}["dtk_api_url"]
+
+    assert check["status"] == "warn"
+    assert "IDENTITY_POOL_EXHAUSTED" in check["detail"]
+    assert "browser profile" in check["detail"]
+    assert "docs/dtk-setup.md" in check["fix_hint"]
+    assert "小号 Cookie" in check["fix_hint"]
     assert "douyin_engine" not in report["ready_modes"]
 
 
