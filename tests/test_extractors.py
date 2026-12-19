@@ -257,10 +257,7 @@ def test_douyin_dtk_403_maps_to_douyin_error(tmp_path: Path) -> None:
         return_value=_response(403, "forbidden", "http://127.0.0.1:8000/api/hybrid/video_data")
     )
 
-    with patch(
-        "clip_distill.extractors.douyin.extract_info_async",
-        AsyncMock(side_effect=ClipError(E_NO_MEDIA, "yt-dlp 也拿不到", "配置 DTK")),
-    ), pytest.raises(ClipError) as exc:
+    with pytest.raises(ClipError) as exc:
         asyncio.run(
             DouyinExtractor().extract(
                 "https://www.douyin.com/video/7300000000000000001",
@@ -272,6 +269,119 @@ def test_douyin_dtk_403_maps_to_douyin_error(tmp_path: Path) -> None:
         )
 
     assert exc.value.code == E_DOUYIN_403
+    assert "docs/dtk-setup.md" in exc.value.next_step
+    # 抖音提取器已彻底移除 yt-dlp 回退
+    assert not hasattr(douyin, "extract_info_async")
+    assert not hasattr(douyin, "download_media_async")
+
+
+def test_douyin_without_dtk_url_reports_setup_guidance(tmp_path: Path) -> None:
+    settings = _settings(tmp_path, dtk_api_url="")
+    client = MagicMock()
+    client.get = AsyncMock(side_effect=AssertionError("未配置 DTK 时不应发网络请求"))
+
+    with pytest.raises(ClipError) as exc:
+        asyncio.run(
+            DouyinExtractor().extract(
+                "https://www.douyin.com/video/7300000000000000001",
+                preview=False,
+                free_only=True,
+                settings=settings,
+                client=client,
+            )
+        )
+
+    assert exc.value.code == E_NO_MEDIA
+    assert "DTK_API_URL" in exc.value.message
+    assert "docs/dtk-setup.md" in exc.value.next_step
+    client.get.assert_not_called()
+
+
+def test_douyin_dtk_auth_error_is_exposed_not_masked(tmp_path: Path) -> None:
+    settings = _settings(
+        tmp_path, dtk_api_url="http://127.0.0.1:8000", dtk_api_key="bad-key"
+    )
+    client = MagicMock()
+    client.get = AsyncMock(
+        return_value=httpx.Response(
+            401,
+            json={"error": {"code": "UNAUTHENTICATED", "message": "invalid token"}},
+            request=httpx.Request("GET", "http://127.0.0.1:8000/api/v1/douyin/video"),
+        )
+    )
+
+    with pytest.raises(ClipError) as exc:
+        asyncio.run(
+            DouyinExtractor().extract(
+                "https://www.douyin.com/video/7300000000000000001",
+                preview=False,
+                free_only=False,
+                settings=settings,
+                client=client,
+            )
+        )
+
+    assert exc.value.code == E_DOUYIN_403
+    assert "401 UNAUTHENTICATED" in exc.value.message
+    assert "docs/dtk-setup.md" in exc.value.next_step
+
+
+def test_douyin_dtk_500_error_is_exposed_not_masked(tmp_path: Path) -> None:
+    settings = _settings(tmp_path, dtk_api_url="http://127.0.0.1:8000")
+    client = MagicMock()
+    client.get = AsyncMock(
+        return_value=httpx.Response(
+            500,
+            json={"error": {"code": "UPSTREAM_ERROR", "message": "upstream failed"}},
+            request=httpx.Request("GET", "http://127.0.0.1:8000/api/hybrid/video_data"),
+        )
+    )
+
+    with pytest.raises(ClipError) as exc:
+        asyncio.run(
+            DouyinExtractor().extract(
+                "https://www.douyin.com/video/7300000000000000001",
+                preview=False,
+                free_only=False,
+                settings=settings,
+                client=client,
+            )
+        )
+
+    assert exc.value.code == E_NO_MEDIA
+    assert "HTTP 500" in exc.value.message
+    assert "UPSTREAM_ERROR" in exc.value.message
+    assert "docs/dtk-setup.md" in exc.value.next_step
+
+
+def test_douyin_dtk_without_media_or_text_reports_no_media(tmp_path: Path) -> None:
+    settings = _settings(tmp_path, dtk_api_url="http://127.0.0.1:8000")
+    payload = {
+        "data": {"aweme_id": "7300000000000000001", "caption": "只有标题没有素材"}
+    }
+    client = MagicMock()
+    client.get = AsyncMock(
+        return_value=httpx.Response(
+            200,
+            json=payload,
+            request=httpx.Request("GET", "http://127.0.0.1:8000/api/hybrid/video_data"),
+        )
+    )
+
+    with pytest.raises(ClipError) as exc:
+        asyncio.run(
+            DouyinExtractor().extract(
+                "https://www.douyin.com/video/7300000000000000001",
+                preview=False,
+                free_only=True,
+                settings=settings,
+                client=client,
+            )
+        )
+
+    assert exc.value.code == E_NO_MEDIA
+    assert "媒体地址" in exc.value.message
+    assert "docs/dtk-setup.md" in exc.value.next_step
 
 
 def test_douyin_aweme_id_from_url() -> None:
@@ -336,19 +446,15 @@ def test_douyin_preview_prefers_dtk_and_skips_ytdlp(tmp_path: Path) -> None:
         )
     )
 
-    with patch(
-        "clip_distill.extractors.douyin.extract_info_async",
-        AsyncMock(side_effect=AssertionError("DTK 预览成功时不应再调用 yt-dlp")),
-    ):
-        result = asyncio.run(
-            DouyinExtractor().extract(
-                share,
-                preview=True,
-                free_only=True,
-                settings=settings,
-                client=client,
-            )
+    result = asyncio.run(
+        DouyinExtractor().extract(
+            share,
+            preview=True,
+            free_only=True,
+            settings=settings,
+            client=client,
         )
+    )
 
     assert result.title == "DTK 预览标题"
     assert result.author == "DTK 作者"

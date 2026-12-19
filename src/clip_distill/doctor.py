@@ -120,8 +120,8 @@ def _check_output_dir(settings: Settings | None) -> tuple[dict[str, Any], Path]:
                 TIER_BASE,
                 STATUS_MISSING,
                 "基础免费采集",
-                f"{path} 不可写：{exc}",
-                "在 .env 里改 OUTPUT_DIR 到有写权限的目录，例如 OUTPUT_DIR=./notes",
+                f"{path} 不可写：{redact_secret(str(exc))}",
+                "在 ~/.config/clip-distill/.env 里改 OUTPUT_DIR 到有写权限的目录，例如 OUTPUT_DIR=./notes",
                 "E_OUTPUT_DIR",
             ),
             path,
@@ -173,7 +173,7 @@ def _check_cookies_file(settings: Settings | None) -> dict[str, Any]:
             STATUS_MISSING,
             "B站/需登录才能取到的内容",
             "未配置 YTDLP_COOKIES_FILE，只能抓公开页面",
-            "用浏览器插件导出 Netscape 格式 cookies.txt，再在 .env 写 YTDLP_COOKIES_FILE=./cookies.txt",
+            "用浏览器插件导出 Netscape 格式 cookies.txt，再在 ~/.config/clip-distill/.env 写 YTDLP_COOKIES_FILE=./cookies.txt",
         )
     path = Path(raw).expanduser()
     if not path.is_file():
@@ -184,7 +184,7 @@ def _check_cookies_file(settings: Settings | None) -> dict[str, Any]:
             STATUS_MISSING,
             "B站/需登录才能取到的内容",
             f"文件不存在：{path}",
-            f"重新导出 cookies.txt 到 {path}，或修正 .env 里的 YTDLP_COOKIES_FILE",
+            f"重新导出 cookies.txt 到 {path}，或修正 ~/.config/clip-distill/.env 里的 YTDLP_COOKIES_FILE",
             E_COOKIE_INVALID,
         )
     if not os.access(path, os.R_OK):
@@ -218,7 +218,8 @@ def _check_cookies_browser(settings: Settings | None) -> dict[str, Any]:
             STATUS_MISSING,
             "B站/需登录才能取到的内容",
             "未配置 YTDLP_COOKIES_FROM_BROWSER",
-            "可选：YTDLP_COOKIES_FROM_BROWSER=chrome；更稳的做法是导出 cookies.txt 用 YTDLP_COOKIES_FILE",
+            "推荐导出 cookies.txt 后改用 YTDLP_COOKIES_FILE；"
+            "Windows 上不要把 YTDLP_COOKIES_FROM_BROWSER 设为 chrome（会报锁库）",
         )
     if raw in {"chrome", "chromium", "edge", "brave"}:
         return _check(
@@ -270,7 +271,7 @@ def _check_siyuan(settings: Settings | None) -> list[dict[str, Any]]:
             STATUS_MISSING,
             "思源笔记推送",
             "未配置 SIYUAN_TOKEN，只存本地 Markdown",
-            "思源里打开 设置 - 关于 - API token，复制到 .env 的 SIYUAN_TOKEN",
+            "思源里打开 设置 - 关于 - API token，复制到 ~/.config/clip-distill/.env 的 SIYUAN_TOKEN",
         )
 
     if notebook:
@@ -290,7 +291,7 @@ def _check_siyuan(settings: Settings | None) -> list[dict[str, Any]]:
             STATUS_MISSING,
             "思源笔记推送",
             "未配置 SIYUAN_NOTEBOOK_ID，推送时不知道写进哪个笔记本",
-            "在思源里右键目标笔记本 - 设置 - 复制 ID，写入 .env 的 SIYUAN_NOTEBOOK_ID",
+            "在思源里右键目标笔记本 - 设置 - 复制 ID，写入 ~/.config/clip-distill/.env 的 SIYUAN_NOTEBOOK_ID",
         )
 
     if not token:
@@ -301,7 +302,7 @@ def _check_siyuan(settings: Settings | None) -> list[dict[str, Any]]:
             STATUS_MISSING,
             "思源笔记推送",
             "未配置 token，跳过连通性探测",
-            "先填 SIYUAN_TOKEN；本地思源默认地址 SIYUAN_API_URL=http://127.0.0.1:6806",
+            "先在 ~/.config/clip-distill/.env 填 SIYUAN_TOKEN；本地思源默认地址 SIYUAN_API_URL=http://127.0.0.1:6806",
         )
         return [token_check, notebook_check, api_check]
 
@@ -324,7 +325,7 @@ def _check_siyuan(settings: Settings | None) -> list[dict[str, Any]]:
             STATUS_WARN,
             "思源笔记推送",
             f"{base} 连接失败（{type(exc).__name__}），思源可能没启动或端口不同",
-            "启动思源笔记客户端或 Docker 容器，并确认 .env 的 SIYUAN_API_URL",
+            "启动思源笔记客户端或 Docker 容器，并确认 ~/.config/clip-distill/.env 的 SIYUAN_API_URL",
             E_SIYUAN_OFFLINE,
         )
         return [token_check, notebook_check, api_check]
@@ -337,7 +338,7 @@ def _check_siyuan(settings: Settings | None) -> list[dict[str, Any]]:
             STATUS_WARN,
             "思源笔记推送",
             f"{base} 有响应但返回 HTTP {resp.status_code}，token 可能无效",
-            "在思源 设置 - 关于 里重新复制 API token 到 SIYUAN_TOKEN",
+            "在思源 设置 - 关于 里重新复制 API token 到 ~/.config/clip-distill/.env 的 SIYUAN_TOKEN",
             E_SIYUAN_OFFLINE,
         )
     else:
@@ -390,6 +391,75 @@ def _dtk_error_fields(resp: httpx.Response) -> tuple[str, str]:
     return redact_secret(code), redact_secret(message)
 
 
+def _asr_probe_urls(base: str) -> list[str]:
+    """本地语音服务的轻量探活地址，兼容 /v1 结尾与根地址两种写法。"""
+    root = base.rstrip("/")
+    if root.endswith("/v1"):
+        return [f"{root}/models", f"{root[:-3]}/health", f"{root}/health"]
+    return [f"{root}/health", f"{root}/v1/models", f"{root}/models"]
+
+
+def _check_asr(settings: Settings | None) -> dict[str, Any]:
+    """检查语音识别：本机地址真实探活，云端地址检查 Key 是否配置。"""
+    base = _text(settings, "asr_api_base", "ASR_API_BASE", "https://api.siliconflow.cn/v1")
+    required_for = "无字幕视频与本地音视频转录"
+    if not is_local_url(base):
+        return _check_key(
+            "asr_api_key",
+            "ASR_API_KEY",
+            "ASR_API_KEY",
+            required_for,
+            settings,
+            "到语音转录服务商后台创建密钥，写入 ~/.config/clip-distill/.env 的 ASR_API_KEY；"
+            "若改用本地免费语音模型，把 ASR_API_BASE 设为 http://127.0.0.1:<端口>/v1 即可免密钥",
+        )
+
+    last_exc: Exception | None = None
+    responded: tuple[str, int] | None = None
+    for url in _asr_probe_urls(base):
+        try:
+            resp = httpx.get(url, timeout=2.0, trust_env=False)
+        except (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError) as exc:
+            last_exc = exc
+            continue
+        if resp.status_code < 400:
+            return _check(
+                "asr_api_key",
+                "本地语音识别",
+                TIER_MEDIA,
+                STATUS_OK,
+                required_for,
+                f"本地语音服务可用（{url}，HTTP {resp.status_code}）",
+            )
+        if responded is None or resp.status_code < responded[1]:
+            responded = (url, resp.status_code)
+
+    if responded is not None:
+        url, status = responded
+        return _check(
+            "asr_api_key",
+            "本地语音识别",
+            TIER_MEDIA,
+            STATUS_WARN,
+            required_for,
+            f"本地语音服务有响应但返回 HTTP {status}（{url}），服务可能未就绪或端口/路径不对",
+            "确认本机语音识别服务已完成启动，并核对 ~/.config/clip-distill/.env 的 ASR_API_BASE；"
+            "若想改用云端服务，把 ASR_API_BASE 改为服务商地址并填写 ASR_API_KEY",
+        )
+
+    reason = type(last_exc).__name__ if last_exc is not None else "连接失败"
+    return _check(
+        "asr_api_key",
+        "本地语音识别",
+        TIER_MEDIA,
+        STATUS_WARN,
+        required_for,
+        f"本地语音服务未启动或不可达（{base}，{reason}）",
+        "启动本机语音识别服务（重启电脑后需要重新启动），并确认 "
+        "~/.config/clip-distill/.env 的 ASR_API_BASE 指向正确的本机服务地址",
+    )
+
+
 def _check_dtk(settings: Settings | None) -> dict[str, Any]:
     """探测 DTK_API_URL：未配置提示按手册搭建，已配置则做真实连通性与鉴权检查。"""
     url = _text(settings, "dtk_api_url", "DTK_API_URL")
@@ -397,12 +467,12 @@ def _check_dtk(settings: Settings | None) -> dict[str, Any]:
         return _check(
             "dtk_api_url",
             "DTK_API_URL",
-            TIER_PAID,
+            TIER_MEDIA,
             STATUS_MISSING,
             "抖音自托管引擎采集",
             "未配置 DTK_API_URL（网页/公众号/B站零 Docker 可直接用；抓抖音必配 DTK）",
             "按 docs/dtk-setup.md 启动 Douyin_TikTok_Download_API（Docker 优先），"
-            "初始化并签发 Key 后写入 DTK_API_URL 与 DTK_API_KEY",
+            "初始化并签发 Key 后写入 ~/.config/clip-distill/.env 的 DTK_API_URL 与 DTK_API_KEY",
         )
 
     token = _text(settings, "dtk_api_key", "DTK_API_KEY")
@@ -425,12 +495,12 @@ def _check_dtk(settings: Settings | None) -> dict[str, Any]:
         return _check(
             "dtk_api_url",
             "DTK_API_URL",
-            TIER_PAID,
+            TIER_MEDIA,
             STATUS_WARN,
             "抖音自托管引擎采集",
-            f"{url} 连接失败（{type(exc).__name__}）：{exc}",
+            f"{url} 连接失败（{type(exc).__name__}）：{redact_secret(str(exc))}",
             "启动 Douyin_TikTok_Download_API（推荐 Docker 一键启动或源码运行），"
-            "并核对 .env 的 DTK_API_URL",
+            "并核对 ~/.config/clip-distill/.env 的 DTK_API_URL",
         )
 
     code, reason = _dtk_error_fields(resp)
@@ -439,7 +509,7 @@ def _check_dtk(settings: Settings | None) -> dict[str, Any]:
         return _check(
             "dtk_api_url",
             "DTK_API_URL",
-            TIER_PAID,
+            TIER_MEDIA,
             STATUS_WARN,
             "抖音自托管引擎采集",
             f"{url} DTK 鉴权失败（401 UNAUTHENTICATED）：可能是实例未初始化管理员账号，"
@@ -451,7 +521,7 @@ def _check_dtk(settings: Settings | None) -> dict[str, Any]:
         return _check(
             "dtk_api_url",
             "DTK_API_URL",
-            TIER_PAID,
+            TIER_MEDIA,
             STATUS_WARN,
             "抖音自托管引擎采集",
             f"{url} DTK 身份池为空（IDENTITY_POOL_EXHAUSTED），"
@@ -463,18 +533,32 @@ def _check_dtk(settings: Settings | None) -> dict[str, Any]:
         return _check(
             "dtk_api_url",
             "DTK_API_URL",
-            TIER_PAID,
+            TIER_MEDIA,
             STATUS_WARN,
             "抖音自托管引擎采集",
             f"{url} 有响应但返回 HTTP {resp.status_code}，服务端异常",
             "启动 Douyin_TikTok_Download_API（推荐 Docker 一键启动或源码运行），"
-            "并核对 .env 的 DTK_API_URL",
+            "并核对 ~/.config/clip-distill/.env 的 DTK_API_URL",
+        )
+
+    if resp.status_code >= 400:
+        detail = f"{url} 有响应但返回 HTTP {resp.status_code}"
+        if code or reason:
+            detail += f"（{code or reason}）"
+        return _check(
+            "dtk_api_url",
+            "DTK_API_URL",
+            TIER_MEDIA,
+            STATUS_WARN,
+            "抖音自托管引擎采集",
+            detail,
+            "按 docs/dtk-setup.md 核对 DTK_API_URL 的接口路径、Key 权限范围与登录态 Cookie 后重试",
         )
 
     return _check(
         "dtk_api_url",
         "DTK_API_URL",
-        TIER_PAID,
+        TIER_MEDIA,
         STATUS_OK,
         "抖音自托管引擎采集",
         f"{url} 可连通（HTTP {resp.status_code}）",
@@ -489,21 +573,14 @@ def run_doctor(settings: Settings | None = None) -> dict[str, Any]:
     ytdlp_check = _check_ytdlp()
     cookies_file_check = _check_cookies_file(settings)
     cookies_browser_check = _check_cookies_browser(settings)
-    asr_check = _check_key(
-        "asr_api_key",
-        "ASR_API_KEY",
-        "ASR_API_KEY",
-        "仅无字幕视频转录",
-        settings,
-        "到语音转录服务商后台创建密钥，写入 .env 的 ASR_API_KEY",
-    )
+    asr_check = _check_asr(settings)
     llm_check = _check_key(
         "llm_api_key",
         "LLM_API_KEY",
         "LLM_API_KEY",
         "批量提炼",
         settings,
-        "到模型服务商后台创建密钥，写入 .env 的 LLM_API_KEY",
+        "到模型服务商后台创建密钥，写入 ~/.config/clip-distill/.env 的 LLM_API_KEY",
     )
     dtk_check = _check_dtk(settings)
     siyuan_checks = _check_siyuan(settings)

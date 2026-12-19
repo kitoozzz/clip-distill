@@ -139,6 +139,31 @@ def test_estimate_targets_reports_data_destination(tmp_path: Path) -> None:
     assert with_key["data_destination"]["asr"] == "https://api.siliconflow.cn/v1"
 
 
+def test_estimate_targets_distinguishes_local_free_asr(tmp_path: Path) -> None:
+    audio = tmp_path / "podcast.m4a"
+    audio.write_bytes(b"fake-audio")
+    settings = _settings(
+        cache_dir=tmp_path / "cache",
+        asr_api_base="http://127.0.0.1:9000/v1",
+        asr_api_key="",
+    )
+
+    report = estimate_targets(
+        [str(audio), "https://www.bilibili.com/video/BV1xx411c7mD"], settings
+    )
+
+    for item in report["items"]:
+        assert "本地免费语音识别" in item["reason"]
+        assert "按音频时长计费" not in item["reason"]
+    assert report["data_destination"]["asr"] == "http://127.0.0.1:9000/v1"
+
+    cloud = estimate_targets(
+        [str(audio)],
+        _settings(cache_dir=tmp_path / "cache", asr_api_key="sk-asr"),
+    )
+    assert "云端语音转录" in cloud["items"][0]["reason"]
+
+
 def test_estimate_targets_local_hit_uses_audio_cache(tmp_path: Path) -> None:
     cache_dir = tmp_path / "cache"
     cache_dir.mkdir()
@@ -353,6 +378,51 @@ def test_distill_prompt_contains_template_and_original(tmp_path: Path) -> None:
     assert "## 原文" in prompt
     assert "第一段原文" in prompt
     assert "不要补充原文没有的事实" in prompt
+
+
+def test_local_llm_client_bypasses_system_proxy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    md_path = _write_md(tmp_path / "note.md", BODY)
+    created: dict[str, Any] = {}
+
+    class _Client(FakeClient):
+        def __init__(self, **kwargs: Any) -> None:
+            super().__init__(["本地模型提炼结果"])
+            created.update(kwargs)
+
+    monkeypatch.setattr("clip_distill.distill.httpx.AsyncClient", _Client)
+
+    outcome = asyncio.run(
+        distill_markdown(
+            md_path,
+            _settings(llm_api_base="http://127.0.0.1:11434/v1"),
+            client=None,
+        )
+    )
+
+    assert outcome["ok"] is True
+    assert created["trust_env"] is False
+    assert created["follow_redirects"] is True
+
+
+def test_remote_llm_client_keeps_proxy_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    md_path = _write_md(tmp_path / "note.md", BODY)
+    created: dict[str, Any] = {}
+
+    class _Client(FakeClient):
+        def __init__(self, **kwargs: Any) -> None:
+            super().__init__(["远端模型提炼结果"])
+            created.update(kwargs)
+
+    monkeypatch.setattr("clip_distill.distill.httpx.AsyncClient", _Client)
+
+    outcome = asyncio.run(distill_markdown(md_path, _settings(), client=None))
+
+    assert outcome["ok"] is True
+    assert created["trust_env"] is True
 
 
 def test_default_max_chars_contract() -> None:

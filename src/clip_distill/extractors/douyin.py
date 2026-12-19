@@ -1,4 +1,4 @@
-"""抖音提取：DTK 自托管服务优先，空媒体降级 yt-dlp，直链下载必须带 Referer。"""
+"""抖音提取：只走 DTK v5 自托管服务（不再回退 yt-dlp），直链下载必须带 Referer。"""
 from __future__ import annotations
 
 import hashlib
@@ -17,10 +17,7 @@ from clip_distill.models import ExtractResult
 
 from .base import (
     DEFAULT_HEADERS,
-    build_ydl_opts,
     cache_dir,
-    download_media_async,
-    extract_info_async,
     transcribe_media_with_meta,
 )
 
@@ -89,7 +86,7 @@ def _url_of(value: Any) -> str | None:
 
 
 def _pick(payload: dict[str, Any], from_api: bool = False) -> dict[str, Any]:
-    """把手感各异的 DTK / yt-dlp 返回压成统一字段。"""
+    """把 DTK 返回压成统一字段。"""
     data = payload.get("data") or payload
     data = data.get("result") or data
     author = data.get("author")
@@ -199,19 +196,6 @@ def _parse_dtk_error(response: httpx.Response) -> tuple[str, str]:
     return redact_secret(code), redact_secret(message)
 
 
-def _as_douyin_error(err: ClipError) -> ClipError:
-    """yt-dlp / httpx 的原始 403 统一翻译成抖音专属错误码。"""
-    if err.code == E_DOUYIN_403:
-        return err
-    if "403" in err.message:
-        return ClipError(
-            E_DOUYIN_403,
-            f"抖音拒绝访问（403）: {err.message}",
-            "配置 DTK_API_URL，或在已登录的浏览器里打开该链接后重试",
-        )
-    return err
-
-
 async def _call_dtk(
     base_url: str, token: str, target: str, client: httpx.AsyncClient
 ) -> dict[str, Any]:
@@ -276,7 +260,7 @@ async def _call_dtk(
                 raise ClipError(
                     E_DOUYIN_403,
                     f"抖音接口拒绝访问（{'：'.join(parts)}）",
-                    "检查 DTK_API_KEY 是否有效，或改用 yt-dlp 路径",
+                    "按 docs/dtk-setup.md 核对 DTK_API_KEY 是否有效及其权限范围后重试",
                 ) from err
             detail = f"HTTP {status}"
             if code and reason and reason != code:
@@ -286,13 +270,15 @@ async def _call_dtk(
             raise ClipError(
                 E_NO_MEDIA,
                 f"DTK 接口请求失败（{detail}）",
-                "确认 DTK_API_URL 可用，或清空该项改用 yt-dlp",
+                "确认 DTK_API_URL 可用（Docker 是否启动、地址与接口路径是否正确），"
+                "并按 docs/dtk-setup.md 排障后重试",
             ) from err
         except httpx.HTTPError as err:
             raise ClipError(
                 E_NO_MEDIA,
                 f"DTK 接口不可用: {err}",
-                "确认自托管服务已启动，或清空 DTK_API_URL 改用 yt-dlp",
+                "确认 DTK 自托管服务已启动（重启电脑后需重新启动），"
+                "并按 docs/dtk-setup.md 排障后重试",
             ) from err
         return _pick(response.json(), from_api=True)
     finally:
@@ -365,33 +351,26 @@ class DouyinExtractor:
         client: httpx.AsyncClient,
     ) -> ExtractResult:
         target = _extract_douyin_url(target) or target.strip()
-        opts = build_ydl_opts(settings)
         dtk_url = str(getattr(settings, "dtk_api_url", "") or "").strip()
         dtk_token = str(getattr(settings, "dtk_api_key", "") or "").strip()
+        if not dtk_url:
+            raise ClipError(
+                E_NO_MEDIA,
+                "未配置 DTK_API_URL，无法抓取抖音内容",
+                "按 docs/dtk-setup.md 启动 DTK v5 自托管服务（Docker 优先），"
+                "把服务地址与 Key 写入 ~/.config/clip-distill/.env 的 "
+                "DTK_API_URL / DTK_API_KEY 后重试",
+            )
 
-        info: dict[str, Any] = {}
-        dtk_error: ClipError | None = None
-        if dtk_url:
-            try:
-                info = await _call_dtk(dtk_url, dtk_token, target, client)
-            except ClipError as err:
-                dtk_error = err
-
-        dtk_has_info = any(info.values())
-        need_fallback = (
-            not dtk_has_info if preview else not (info.get("text") or info.get("media"))
-        )
-        if need_fallback:
-            try:
-                info = {
-                    **_pick(await extract_info_async(target, opts)),
-                    **{key: value for key, value in info.items() if value},
-                }
-            except ClipError as err:
-                primary = _as_douyin_error(err)
-                if dtk_error and primary.code != E_DOUYIN_403:
-                    raise dtk_error from err
-                raise primary from err
+        # 只走 DTK：DTK 报错直接透出真实原因，不再用 yt-dlp 兜底掩盖。
+        info = await _call_dtk(dtk_url, dtk_token, target, client)
+        if not any(info.values()):
+            raise ClipError(
+                E_NO_MEDIA,
+                "DTK 未返回有效的抖音内容",
+                "确认链接可访问、DTK 已导入小号 Cookie 登录态，"
+                "并按 docs/dtk-setup.md 自检后重试",
+            )
 
         aweme = _aweme_from_url(target) or str(info.get("id") or "").strip()
         if not aweme:
@@ -432,15 +411,16 @@ class DouyinExtractor:
         paid_service_used = ""  # 接口自带字幕/文案，全程不花钱
         with tempfile.TemporaryDirectory(prefix="clip_douyin_") as tmp:
             if not text:
-                if info.get("media"):
-                    media_path = await _download_direct(
-                        str(info["media"]), Path(tmp), client
+                if not info.get("media"):
+                    raise ClipError(
+                        E_NO_MEDIA,
+                        "DTK 未返回可下载的媒体地址，也没有现成文案",
+                        "确认该视频可正常访问、DTK 身份池与 Cookie 有效后重试，"
+                        "排障见 docs/dtk-setup.md",
                     )
-                else:
-                    try:
-                        media_path = await download_media_async(target, opts, Path(tmp))
-                    except ClipError as err:
-                        raise _as_douyin_error(err) from err
+                media_path = await _download_direct(
+                    str(info["media"]), Path(tmp), client
+                )
                 text, paid_service_used = await transcribe_media_with_meta(
                     media_path, settings, client, free_only=free_only
                 )
@@ -449,7 +429,7 @@ class DouyinExtractor:
             raise ClipError(
                 E_NO_MEDIA,
                 "抖音未拿到可转录的文本",
-                "配置 DTK_API_URL（自托管服务）后重试，或换一条可访问的视频",
+                "确认 DTK 返回了文案或媒体地址，并按 docs/dtk-setup.md 自检后重试",
             )
 
         write_text_cache(cdir, source_key, text)

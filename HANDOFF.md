@@ -1,24 +1,23 @@
 # AI 技术交接现场（每次覆盖重写，<= 40 行）
 
 ## 最近一次变更与实测证据
-- 发布收尾 `v1.0.0`（仓库 `https://github.com/kitoozzz/clip-distill.git`，作者 `kitoozzz`）：
-  - 版本号 `0.1.0` → `1.0.0`（`pyproject.toml`、`src/clip_distill/__init__.py`、`uv.lock`），补齐 `license`、`authors`、`[project.urls]` 与 `LICENSE` 署名。
-  - `README.md` 替换 `OWNER/REPO` 与 `<仓库地址>`，补充 `uv tool install git+...`、平台边界、定制说明与升级/卸载指引。
-  - `SKILL.md` 补全 6 步自然语言安装闭环（自动拉取、零密钥首篇试跑、四档选配、安全密钥引导、批量 LLM 询问、可定制项与开口示范）及 PowerShell/Bash 命令适配原则。
-  - `docs/TROUBLESHOOTING.md` 统一密钥路径指向 `~/.config/clip-distill/.env`；`docs/dtk-setup.md` 补充 PowerShell 语法转换守则。
+- 发布 `v1.1.0`（交互体验重构、抖音纯 DTK、本地免费 ASR、收藏夹薄封装与首页精简）：
+  - 交互与 Skill：`SKILL.md` 扩宽触发词，新增「对用户表达红线」（禁透出 CLI 参数、JSON 字段与命令备忘录），重写 3 步自然语言接入闭环（先亮准备项同意再装 → 本地免费/云端 ASR 二选一科普 → 一次配齐），支持代建空白 `~/.config/clip-distill/.env` 模板。
+  - 核心代码：`douyin.py` 彻底移除 `yt-dlp` 回退仅走 DTK；`base.py`/`distill.py`/`doctor.py` 原生支持本机免费 ASR（免 Key、`--free` 放行、`trust_env=False` 绕代理、本机探活）；新增 `douyin-favorites` 子命令封装 DTK v5 收藏夹三接口；`config.py` 与 `doctor.py` 补齐 `dtk_` 与 `Token ` 脱敏、修正 403/404 误判与 Windows Cookie 提示。
+  - 文档与首页：精简 `README.md`（一句话定位 + Mermaid 流程图 + 一句话 Agent 上手 + 简表），原详细命令迁移至 `docs/cli-reference.md`；`docs/dtk-setup.md` 与 `docs/TROUBLESHOOTING.md` 补齐 Docker 预检、国内镜像兜底、PowerShell 5.1 原生命令、重启恢复与 `uv` 绝对路径兜底。
+  - 版本号：`1.0.0` → `1.1.0`（`pyproject.toml`、`src/clip_distill/__init__.py`、`uv.lock`）。
 - 实测证据：
   - `uv run ruff check src tests` → `All checks passed!`（0 错误）。
-  - `uv run pytest -q` → `97 passed`（0 失败）。
-  - `uv run clip-distill doctor` → 7/7 能力全部 `ok`（含本机思源 200 与 DTK v5 `/api/v1/douyin/trending` 202）。
+  - `uv run pytest -q` → `123 passed`（较 v1.0.0 新增 26 项单测）。
+  - 破坏性 QA 实测：未配 DTK、死端口本机 DTK/ASR、脏 `--params` 均返回人话报错无堆栈；注入假 `dtk_`/思源 Token 零泄露。
 
 ## 当前活跃约束与技术坑
-- 五条底线不可破坏：先算账再花钱（`--free` 硬闸）、禁止超长内容静默截断、数据去向明示与密钥脱敏、`source_key` 缓存防重、批量断点续跑与按平台熔断。
-- 安全红线：严禁读取/打印/提交 `.env`、`.env.*`、`cookies.txt`、`cache/`、`notes/`；`.gitignore` 已屏蔽 `.env.*`（保留 `!.env.example`）和 `pytest-of-*/`。
-- Windows 本机代理环境可能产生 `urllib3` 缺 `PySocks` 的可选警告（非阻塞，已在 `docs/TROUBLESHOOTING.md#local_proxy` 说明）；本机回环地址已自动 `trust_env=False`。
+- 五条底线不可破坏：先算账再花钱（`--free` 硬闸，本机免费 ASR 放行）、禁止超长内容静默截断、数据去向明示与密钥脱敏、`source_key` 缓存防重、批量断点续跑与按平台熔断。
+- 抖音只走 DTK v5，不再回退 `yt-dlp`；B 站保留 `yt-dlp`。
+- 安全红线：严禁读取/打印/提交 `.env`、`.env.*`、`cookies.txt`、`cache/`、`notes/`；PowerShell 5.1 不支持 `&&`、`docker logs` 无 `--no-color`。
 
 ## 挂起问题（无则留空）
-- 无阻塞项。
+- 无阻塞项（后续可顺手给 `douyin.py` 的 `httpx.HTTPError` 补一层 `redact_secret`）。
 
 ## 下一步精确任务
-- 推送 `master` 分支与 `v1.0.0` 标签到 `origin`，检查 GitHub Actions CI 是否全绿。
-- 后续迭代：按社区反馈补齐 macOS/Linux 实测细节；如需发布 PyPI 再补充发布工作流。
+- 推送 `master` 与 `v1.1.0` 标签到 `origin` 后，确认 GitHub Actions CI 全绿及 GitHub 首页 Mermaid 图渲染正常。

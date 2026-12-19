@@ -195,7 +195,8 @@ def build_prompt_bundle(
         "## 输出要求",
         (
             "1. 直接输出 Markdown 笔记正文，顶部带 YAML Frontmatter："
-            "title / source_key / source_url / author / platform / tags / captured_at。"
+            "title / source_key / source_url / author / platform / coverage / "
+            "tags / captured_at（coverage 必填，与 validate_note 校验口径一致）。"
         ),
         f"2. source_key 必须原样使用：`{result.source_key}`。",
         "3. 保留专有名词、数字与限定词，不改编观点。",

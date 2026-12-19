@@ -136,7 +136,10 @@ def test_redact_secret() -> None:
         "Authorization: Bearer sk-live-abcdef123456\n"
         "ASR_API_KEY=sk-proj-987654321\n"
         "Cookie: SESSION=abc123; sid=def456\n"
-        "token=plain-secret&page=2"
+        "token=plain-secret&page=2\n"
+        "错误详情 dtk_live_abcdef1234567890 无效\n"
+        "X-API-Key: dtk_header_secret_987654\n"
+        "Authorization: Token siyuan-secret-token-987654"
     )
 
     masked = redact_secret(raw)
@@ -146,11 +149,21 @@ def test_redact_secret() -> None:
     assert "abc123" not in masked
     assert "def456" not in masked
     assert "plain-secret" not in masked
+    assert "dtk_live_abcdef1234567890" not in masked
+    assert "dtk_***" in masked
+    assert "siyuan-secret-token-987654" not in masked
     # 字段名保留，方便定位是哪一项配置出了问题
     assert "Authorization" in masked
     assert "ASR_API_KEY" in masked
     assert "Cookie" in masked
     assert "page=2" in masked
+    assert "Token ***" in masked
+
+
+def test_redact_secret_masks_bare_siyuan_token() -> None:
+    masked = redact_secret("调用思源失败：Token siyuan-abcdef123456 已失效")
+    assert "siyuan-abcdef123456" not in masked
+    assert "Token ***" in masked
 
 
 def test_redact_secret_keeps_plain_text() -> None:

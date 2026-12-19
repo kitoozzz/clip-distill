@@ -38,7 +38,7 @@
   "error_code": "E_ASR_KEY_MISSING",
   "message": "未配置 ASR_API_KEY，无法执行云端语音转录",
   "saved_artifacts": ["notes/示例.md"],
-  "next_step": "在 .env 中填入 ASR_API_KEY，或改用带字幕的分集/本地已有字幕",
+  "next_step": "在 ~/.config/clip-distill/.env 中填入 ASR_API_KEY，或改用本地免费语音服务 / 带字幕内容",
   "help_ref": "docs/TROUBLESHOOTING.md#e_asr_key_missing"
 }
 ```
@@ -57,7 +57,7 @@
 | 错误码 | 一句话现象 | 是否丢数据 |
 | --- | --- | --- |
 | [`E_FFMPEG_MISSING`](#e_ffmpeg_missing) | 找不到 ffmpeg，无法抽音频 | 不丢，转录还没开始 |
-| [`E_ASR_KEY_MISSING`](#e_asr_key_missing) | 视频没字幕，又没配语音转写密钥 | 不丢，元信息已拿到 |
+| [`E_ASR_KEY_MISSING`](#e_asr_key_missing) | 视频没字幕，语音识别不可用（云端缺 Key 或本地语音服务未启动） | 不丢，元信息已拿到 |
 | [`E_LLM_KEY_MISSING`](#e_llm_key_missing) | 要自动提炼，但没配大模型密钥 | 不丢，原文已缓存 |
 | [`E_COOKIE_LOCKED`](#e_cookie_locked) | Windows 上 Chrome 开着，读不到 cookie | 不丢，抓取还没开始 |
 | [`E_COOKIE_INVALID`](#e_cookie_invalid) | cookie 过期、失效或不完整 | 不丢，元信息可能已拿到 |
@@ -66,7 +66,7 @@
 | [`E_NO_MEDIA`](#e_no_media) | 链接里找不到音轨或视频流 | 不丢，元信息已拿到 |
 | [`E_PARTIAL_CONTENT`](#e_partial_content) | 只抓到一部分正文或字幕 | 不丢，已抓部分全部保存 |
 | [`E_SIYUAN_OFFLINE`](#e_siyuan_offline) | 连不上思源笔记 | 不丢，本地 Markdown 已在 |
-| [`E_PAID_BLOCKED`](#e_paid_blocked) | 免费模式拦住了需要付费转录的内容 | 不丢，零费用 |
+| [`E_PAID_BLOCKED`](#e_paid_blocked) | 免费模式拦住了需要云端付费转录的内容（本地免费 ASR 不受影响） | 不丢，零费用 |
 | [`E_UNSUPPORTED_TARGET`](#e_unsupported_target) | 链接或文件类型不支持 | 不丢，什么都没做 |
 
 **安装、网络与服务连通高频问题索引**（不是错误码，同样按「为什么 / 已保住什么 / 3 步解决」组织）
@@ -102,17 +102,22 @@
 
 **为什么会出现**
 
-视频本身没有字幕（B 站没有 UP 主字幕也没有 AI 字幕、抖音视频没有文案、本地视频文件），只能走云端语音转写，但 `.env` 里没有配置 `ASR_API_KEY`。只有在没加 `--free` 时才会走到这一步；加了 `--free` 会被免费硬闸提前拦下，报的是 [`e_paid_blocked`](#e_paid_blocked)。
+视频本身没有字幕（B 站没有 UP 主字幕也没有 AI 字幕、抖音视频没有文案、本地视频文件），需要语音识别，但当前语音识别服务不可用。分两种情况：
+
+- **云端 ASR**：`ASR_API_BASE` 指向云端服务商（默认 `https://api.siliconflow.cn/v1`），但 `.env` 里没有配置 `ASR_API_KEY`（或 Key 被 `--free` 清空）。没加 `--free` 时走到这里；加了 `--free` 会被免费硬闸提前拦下，报 [`e_paid_blocked`](#e_paid_blocked)。
+- **本地免费 ASR**：`ASR_API_BASE` 指向本机回环地址（如 `http://127.0.0.1:9000/v1`，免 Key），但本机语音服务没有启动或端口不对，会报「本地语音识别调用失败」，错误码同样是 `E_ASR_KEY_MISSING`。重启电脑后本地服务不会自动启动，最常见。
 
 **已保住什么（是否丢数据）**
 
-不丢。标题、作者、时长、简介已经拿到并返回；音频只是没有上传，你的密钥额度也没被动过。之后补上密钥重跑，前面的采集结果会复用。
+不丢。标题、作者、时长、简介已经拿到并返回；音频只是没有被转写，你的密钥额度也没被动过。之后把语音服务修好重跑，前面的采集结果会复用。
 
 **3 步解决法**
 
 1. 先确认这条内容真的没有字幕：`clip-distill fetch <url> --preview --json` 看返回里有没有可用字幕；有字幕就不需要转录。
-2. 需要转录时，在工作区外 `~/.config/clip-distill/.env`（或项目 `.env`）里填 `ASR_API_KEY`（以及服务商地址 `ASR_API_BASE`、模型 `ASR_MODEL`），然后跑 `clip-distill doctor --json`，确认 `ready_modes` 里出现 `asr_transcribe`。
-3. 不想配密钥就换路线：`clip-distill fetch <url> --free --prompt` 导出原文与提炼指令，或自己把视频里的内容整理进来。
+2. 按你选的语音方案修复：
+   - **本地免费 ASR**：启动本机语音服务（重启电脑后需重新启动），确认 `ASR_API_BASE` 的端口一致，并验证服务存活：PowerShell 执行 `curl.exe -sS http://127.0.0.1:<端口>/v1/models`（或 `/health`），有响应即可。本地免费语音识别**不受 `--free` 限制、不计付费**。
+   - **云端 ASR**：在工作区外 `~/.config/clip-distill/.env`（或项目 `.env`）里填 `ASR_API_KEY`（以及服务商地址 `ASR_API_BASE`、模型 `ASR_MODEL`），然后跑 `clip-distill doctor --json`，确认 `ready_modes` 里出现 `asr_transcribe`。
+3. 不想配任何语音服务就换路线：`clip-distill fetch <url> --free --prompt` 导出原文与提炼指令，或自己把视频里的内容整理进来。两种方案都跑不通时，`clip-distill doctor --json` 里 `asr_api_key` 的 `detail` 与 `fix_hint` 会指明是缺 Key 还是本地服务未启动。
 
 ---
 
@@ -174,7 +179,7 @@
 
 **为什么会出现**
 
-抖音的媒体 CDN 有防盗链，下载时必须带正确的 `Referer` 和 `User-Agent`；接口侧还有风控，短时间多次请求、IP 异常、cookie 缺失都会返回 403。若走 DTK，返回 401/403 还可能是管理员未初始化（`401 UNAUTHENTICATED`）或 `DTK_API_KEY` 无效/过期。抖音风控严，**DTK 是唯一稳定方案**；没配 DTK 时用 `yt-dlp` 直试大概率也是 403，不要默认连续重抓。
+抖音的媒体 CDN 有防盗链，下载时必须带正确的 `Referer` 和 `User-Agent`；接口侧还有风控，短时间多次请求、IP 异常、cookie 缺失都会返回 403。若走 DTK，返回 401/403 还可能是管理员未初始化（`401 UNAUTHENTICATED`）、`DTK_API_KEY` 无效/过期或权限范围不足（`403 FORBIDDEN_SCOPE`，如 Key 缺 `douyin:read`）。抖音风控严，**DTK 是唯一稳定方案**；抖音提取器已彻底移除 `yt-dlp` 回退，没配 DTK 时会直接报错引导搭建，不要再用 `yt-dlp` 直试或连续重抓。
 
 **已保住什么（是否丢数据）**
 
@@ -182,8 +187,8 @@
 
 **3 步解决法**
 
-1. 先别重试，确认采集通道：如果已配 DTK，先请求 `/api/v1/douyin/trending` 自检服务是否正常；返回 401 UNAUTHENTICATED 时去 DTK 后台确认管理员已初始化、Key 有效，步骤见 [`docs/dtk-setup.md`](dtk-setup.md)。
-2. 还没配 DTK 时，不再拿 `yt-dlp` 白试：直接按 [`docs/dtk-setup.md`](dtk-setup.md) 搭好 DTK v5，并导入**小号** Cookie 或开启 browser profile；导入/切换 UA 一律用 **Chrome/154**（超过 Chrome/154 会触发 `INVALID_PARAM` / drift 校验）。Windows 上 `YTDLP_COOKIES_FROM_BROWSER` 留空，改用 `YTDLP_COOKIES_FILE`；Chrome v20 App-Bound 无法外部解密，不要复制 Chrome Profile 目录。
+1. 先别重试，确认采集通道：如果已配 DTK，先请求 `/api/v1/douyin/trending` 自检服务是否正常；返回 `401 UNAUTHENTICATED` 时去 DTK 后台确认管理员已初始化、Key 有效；返回 `403 FORBIDDEN_SCOPE` 时检查 Key 是否带 `douyin:read`，步骤见 [`docs/dtk-setup.md`](dtk-setup.md)。
+2. 还没配 DTK 时，不要拿 `yt-dlp` 白试：抖音只走 DTK，直接按 [`docs/dtk-setup.md`](dtk-setup.md) 搭好 DTK v5，并导入**小号** Cookie 或开启 browser profile；导入/切换 UA 一律用 **Chrome/154**（超过 Chrome/154 会触发 `INVALID_PARAM` / drift 校验）。Windows 上 `YTDLP_COOKIES_FROM_BROWSER` 留空，改用 `YTDLP_COOKIES_FILE`；Chrome v20 App-Bound 无法外部解密，不要复制 Chrome Profile 目录。
 3. 若仍 403：确认身份池没有耗尽（`IDENTITY_POOL_EXHAUSTED` 在没有 browser profile 时不会 10 秒后自动恢复，需补小号 Cookie 或开启 browser profile）、确认 Cookie 未过期（看 `expires_at`）、放慢频率并单条重试；也可先把视频下载到本地，再用本地文件模式采集。
 
 ---
@@ -220,7 +225,7 @@
 
 1. 判断内容类型：公众号或博客的图文，改用网页正文模式采集（`--free --save`）；抖音图文作品没有音轨，能拿多少文案算多少，剩下的手动补。
 2. 如果是视频但拿不到流：带上登录态 cookie 重跑（见 [`e_cookie_locked`](#e_cookie_locked)），或先手动把视频下载到本地。
-3. 本地已有文件时用本地文件模式采集：`clip-distill fetch <本地文件路径> --save --json`（需要 `ASR_API_KEY`，不能加 `--free`）。
+3. 本地已有文件时用本地文件模式采集：`clip-distill fetch <本地文件路径> --save --json`（需要可用的语音识别服务：本地免费 ASR 可加 `--free` 且免 Key；云端 ASR 需配 `ASR_API_KEY` 且不能加 `--free`）。
 
 ---
 
@@ -264,7 +269,7 @@
 
 **为什么会出现**
 
-你用了 `--free`，而这条内容必须走云端语音转录（视频没有字幕、没有文案、也不是本地已有字幕的文件）。`--free` 是硬闸：它会在调用任何付费服务之前主动停下，所以不是密钥配错，是当前模式不允许花钱。个别版本也可能表现为缺 `ASR_API_KEY`，本质相同，都按本节处理。
+你用了 `--free`，而这条内容必须走**云端**语音转录（视频没有字幕、没有文案、也不是本地已有字幕的文件）。`--free` 是硬闸：它会在调用任何云端付费服务之前主动停下，所以不是密钥配错，是当前模式不允许花钱。注意：**把 `ASR_API_BASE` 指向本机免费语音服务时不受 `--free` 拦截，也不计入付费服务**。
 
 **已保住什么（是否丢数据）**
 
@@ -274,7 +279,7 @@
 
 1. 先确认真的需要转录：`clip-distill fetch <url> --preview --json` 看有没有字幕或文案；有的话直接 `--free --save` 就能存。
 2. 想用自己已有的 AI：执行 `clip-distill fetch <url> --free --prompt`，把原文和指令复制到网页版 ChatGPT / Claude，全程零密钥。
-3. 你明确同意付费转录时，才去掉 `--free`：在工作区外 `~/.config/clip-distill/.env`（或项目 `.env`）填 `ASR_API_KEY`，用 `clip-distill doctor --json` 确认 `ready_modes` 里有 `asr_transcribe`，再跑 `clip-distill fetch <url> --save --json`。
+3. 想免费转写：改用**本地免费语音识别**——把 `~/.config/clip-distill/.env` 里的 `ASR_API_BASE` 指向本机语音服务（如 `http://127.0.0.1:9000/v1`，无需 `ASR_API_KEY`），启动本地服务后重跑 `--free --save` 即可；若你明确同意付费云端转录，才去掉 `--free` 并填 `ASR_API_KEY`，用 `clip-distill doctor --json` 确认 `ready_modes` 里有 `asr_transcribe` 再跑 `clip-distill fetch <url> --save --json`。
 
 ---
 
@@ -319,6 +324,18 @@
 **3 步解决法**
 
 1. 先补齐底座：执行 `uv --version` 确认 `uv` 可用，没有就按系统安装（Windows：`powershell -c "irm https://astral.sh/uv/install.ps1 | iex"`；macOS/Linux：`curl -LsSf https://astral.sh/uv/install.sh | sh`，装完重开终端）。再执行 `python --version`（或 `uv python find 3.11`），低于 3.11 就先跑 `uv python install 3.11`。
+   - **装完 `uv` 但没重开终端、当前窗口仍提示找不到 `uv`**：Windows 安装脚本默认把 `uv.exe` 放到 `%USERPROFILE%\.local\bin\uv.exe`，不用重开终端也能用完整路径兜底：
+     ```powershell
+     & "$env:USERPROFILE\.local\bin\uv.exe" --version
+     & "$env:USERPROFILE\.local\bin\uv.exe" sync
+     & "$env:USERPROFILE\.local\bin\uv.exe" run clip-distill doctor --json
+     ```
+     或者只给当前 PowerShell 窗口补 PATH（关窗口失效，但立刻可用）：
+     ```powershell
+     $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"
+     uv --version
+     ```
+     macOS / Linux 同理，可先用 `~/.local/bin/uv`（或 `~/.cargo/bin/uv`）完整路径执行；仍找不到就重开终端或检查安装脚本输出里提示的实际路径。
 2. Windows 遇到 TLS 断连先换证书信任方式：在项目目录执行 `uv sync --system-certs` 重试。仍失败再换国内镜像：PowerShell 执行 `$env:UV_DEFAULT_INDEX="https://pypi.tuna.tsinghua.edu.cn/simple"; uv sync`（或 `uv sync --default-index https://pypi.tuna.tsinghua.edu.cn/simple`；macOS/Linux 用 `export UV_DEFAULT_INDEX=https://pypi.tuna.tsinghua.edu.cn/simple`）。还不行就检查系统时间是否准确、暂时关掉会做 TLS 拦截的代理或安全软件，或换网络（如手机热点）。
 3. 干净重建并体检：确认路径无误后删除项目下的 `.venv`（只删虚拟环境，不动 `.env` 和 `notes/`），重新 `uv sync`，再跑 `uv run clip-distill doctor --json`，确认 `python_version` 和 `output_dir` 都是 `ok`、`ok` 为 `true`。
 
@@ -328,7 +345,7 @@
 
 **为什么会出现**
 
-本机思源（默认 `http://127.0.0.1:6806`）和本机 DTK（如 `http://127.0.0.1:8080`）走的是本机回环地址。开着梯子或系统代理时，`HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` 可能把发往 `127.0.0.1` 的请求也塞进代理，表现成连接超时、502，或 `doctor` 里 `siyuan_api` 连接失败、DTK 解析超时，但浏览器直接打开却正常。
+本机思源（默认 `http://127.0.0.1:6806`）、本机 DTK（v5 默认 `http://127.0.0.1:8000`，v4 常见 `8080`）和本机语音服务（如 `http://127.0.0.1:9000/v1`）走的都是本机回环地址。开着梯子或系统代理时，`HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` 可能把发往 `127.0.0.1` 的请求也塞进代理，表现成连接超时、502，或 `doctor` 里 `siyuan_api` 连接失败、DTK 解析超时，但浏览器直接打开却正常。
 
 另一种常见现象是配置了 `socks5://` 代理后，`urllib3` / `yt-dlp` 报缺少 `PySocks`（或 `Missing dependencies: PySocks`）；`httpx` 走 SOCKS 代理则需要 `socksio`。这不是密钥问题，也不是思源或 DTK 坏了。
 
@@ -370,7 +387,7 @@
 
 **为什么会出现**
 
-先分清**要不要 DTK**：抓公开网页、公众号、B 站带字幕视频是零 Docker、零 Key 即用的，完全不需要 DTK；**只有抖音必须配 DTK**（`doctor` 里 `dtk_api_url` 为 `missing` 不影响基础免费 `ok`，但抖音没有 DTK 就会大概率 403）。
+先分清**要不要 DTK**：抓公开网页、公众号、B 站带字幕视频是零 Docker、零 Key 即用的，完全不需要 DTK；**只有抖音必须配 DTK**（`doctor` 里 `dtk_api_url` 为 `missing` 不影响基础免费 `ok`；抖音提取器只走 DTK、已移除 `yt-dlp` 回退，没配 DTK 时会直接报错引导按 [`docs/dtk-setup.md`](dtk-setup.md) 搭建）。
 
 配了 DTK v5 还不可用，按现象分几类：
 
@@ -390,4 +407,4 @@
 
 1. 先跑 `clip-distill doctor --json`，看 `dtk_api_url` 的 `detail` 与 `fix_hint`；再用浏览器或 `curl` 请求 `http://<你的 DTK 地址>/api/v1/douyin/trending`：返回榜单 JSON 说明服务与端口正常，问题在鉴权/Key；连接失败则查服务进程、端口和本机代理。是网页/公众号/B 站就直接 `clip-distill fetch <url> --free --save --json`，不要折腾 DTK。
 2. 按 [`docs/dtk-setup.md`](dtk-setup.md) 逐项对齐 DTK v5：启动服务（Docker 优先，Windows 把 Docker 镜像/数据目录放 D 盘；也可源码运行）→ 初始化管理员 → 后台签发 Key → 把服务根地址（或自定义完整接口路径）写入 `DTK_API_URL`、Key 写入 `DTK_API_KEY`（推荐放工作区外 `~/.config/clip-distill/.env`）→ 导入**小号** Cookie（检查 `expires_at`）到身份池，或开启 DTK 自己的 browser profile → UA 用 Chrome/154；不要复制 Chrome Profile 目录。
-3. 回到本项目复查：重跑 `clip-distill doctor --json` 确认 `dtk_api_url` 为 `ok` 且 `ready_modes` 含 `douyin_engine`，再抓单条公开抖音链接测试。仍报 `IDENTITY_POOL_EXHAUSTED` 就补小号 Cookie 或开启 browser profile（不要等它自动恢复）；报 `INVALID_PARAM` 就把 UA 改回 Chrome/154 后重导；报 403 按 [`e_douyin_403`](#e_douyin_403) 处理，不要连续重抓。未经用户同意不要退回 `yt-dlp` 反复试错。
+3. 回到本项目复查：重跑 `clip-distill doctor --json` 确认 `dtk_api_url` 为 `ok` 且 `ready_modes` 含 `douyin_engine`，再抓单条公开抖音链接测试。仍报 `IDENTITY_POOL_EXHAUSTED` 就补小号 Cookie 或开启 browser profile（不要等它自动恢复）；报 `INVALID_PARAM` 就把 UA 改回 Chrome/154 后重导；报 403 按 [`e_douyin_403`](#e_douyin_403) 处理，不要连续重抓；也不要退回 `yt-dlp` 绕路（抖音已彻底移除该回退）。另外电脑重启后若 `dtk_api_url` 突然连接失败，先确认 Docker Desktop 引擎与 DTK 容器已重新启动，步骤见 [`docs/dtk-setup.md`](dtk-setup.md) 的「电脑重启后恢复 DTK 与本地语音服务」。

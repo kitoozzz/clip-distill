@@ -402,3 +402,158 @@ def test_cli_push_clip_error_keeps_local_file_safe(
     assert code != 0
     assert "本地文件安全" in (captured.out + captured.err)
     assert md_path.read_text(encoding="utf-8") == "# 标题"
+
+
+def test_dtk_403_forbidden_scope_reports_warn_not_ok(
+    minimal_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DTK_API_URL", "http://127.0.0.1:8000")
+    monkeypatch.setenv("DTK_API_KEY", "good-key")
+
+    def fake_get(url: str, **kwargs: Any) -> httpx.Response:
+        return httpx.Response(
+            403,
+            json={
+                "error": {
+                    "code": "FORBIDDEN_SCOPE",
+                    "message": "scope douyin:read required",
+                }
+            },
+            request=httpx.Request("GET", url),
+        )
+
+    monkeypatch.setattr(doctor.httpx, "get", fake_get)
+
+    report = doctor.run_doctor(load_settings())
+    check = {item["name"]: item for item in report["checks"]}["dtk_api_url"]
+
+    assert check["status"] == "warn"
+    assert "403" in check["detail"]
+    assert "FORBIDDEN_SCOPE" in check["detail"]
+    assert "docs/dtk-setup.md" in check["fix_hint"]
+    assert "douyin_engine" not in report["ready_modes"]
+
+
+def test_dtk_404_reports_warn_not_ok(
+    minimal_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DTK_API_URL", "http://127.0.0.1:8000")
+
+    def fake_get(url: str, **kwargs: Any) -> httpx.Response:
+        return httpx.Response(404, text="not found", request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(doctor.httpx, "get", fake_get)
+
+    report = doctor.run_doctor(load_settings())
+    check = {item["name"]: item for item in report["checks"]}["dtk_api_url"]
+
+    assert check["status"] == "warn"
+    assert "404" in check["detail"]
+    assert "douyin_engine" not in report["ready_modes"]
+
+
+def test_dtk_check_is_not_mislabeled_as_paid_tier(
+    minimal_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DTK_API_URL", "http://127.0.0.1:8000")
+    report = doctor.run_doctor(load_settings())
+    check = {item["name"]: item for item in report["checks"]}["dtk_api_url"]
+
+    assert check["tier"] == doctor.TIER_MEDIA
+    assert check["tier"] != doctor.TIER_PAID
+
+
+def test_doctor_exception_details_are_redacted(
+    minimal_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DTK_API_URL", "http://127.0.0.1:8000")
+    monkeypatch.setenv("DTK_API_KEY", "good-key")
+
+    def fake_get(url: str, **kwargs: Any) -> httpx.Response:
+        raise httpx.ConnectError(
+            "proxy failed: Bearer sk-secret-123456 dtk_live_abcdef1234 "
+            "Authorization: Token siyuan-secret-token-987654",
+            request=httpx.Request("GET", url),
+        )
+
+    monkeypatch.setattr(doctor.httpx, "get", fake_get)
+
+    report = doctor.run_doctor(load_settings())
+    detail = {item["name"]: item for item in report["checks"]}["dtk_api_url"]["detail"]
+
+    assert "sk-secret-123456" not in detail
+    assert "dtk_live_abcdef1234" not in detail
+    assert "siyuan-secret-token-987654" not in detail
+    assert "***" in detail
+
+
+def test_browser_cookie_hint_does_not_recommend_chrome(minimal_env: Path) -> None:
+    report = doctor.run_doctor(load_settings())
+    check = {item["name"]: item for item in report["checks"]}[
+        "ytdlp_cookies_from_browser"
+    ]
+
+    assert "=chrome" not in check["fix_hint"]
+    assert "YTDLP_COOKIES_FILE" in check["fix_hint"]
+
+
+def test_fix_hints_point_to_user_config_env(minimal_env: Path) -> None:
+    report = doctor.run_doctor(load_settings())
+    checks = {item["name"]: item for item in report["checks"]}
+
+    for name in (
+        "asr_api_key",
+        "llm_api_key",
+        "dtk_api_url",
+        "siyuan_token",
+        "siyuan_notebook_id",
+        "ytdlp_cookies_file",
+    ):
+        assert "~/.config/clip-distill/.env" in checks[name]["fix_hint"], name
+
+
+def test_local_asr_service_up_reports_ok(
+    minimal_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ASR_API_BASE", "http://127.0.0.1:9000/v1")
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    def fake_get(url: str, **kwargs: Any) -> httpx.Response:
+        calls.append((url, kwargs))
+        return httpx.Response(200, json={"data": []}, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(doctor.httpx, "get", fake_get)
+
+    report = doctor.run_doctor(load_settings())
+    check = {item["name"]: item for item in report["checks"]}["asr_api_key"]
+
+    assert check["status"] == "ok"
+    assert "本地语音服务" in check["detail"]
+    assert calls[0][0] == "http://127.0.0.1:9000/v1/models"
+    assert calls[0][1]["trust_env"] is False
+    assert calls[0][1]["timeout"] == 2.0
+
+
+def test_local_asr_service_down_reports_warn(
+    minimal_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ASR_API_BASE", "http://127.0.0.1:9000/v1")
+
+    def fake_get(url: str, **kwargs: Any) -> httpx.Response:
+        raise httpx.ConnectError("connection refused", request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(doctor.httpx, "get", fake_get)
+
+    report = doctor.run_doctor(load_settings())
+    check = {item["name"]: item for item in report["checks"]}["asr_api_key"]
+
+    assert check["status"] == "warn"
+    assert "未启动或不可达" in check["detail"]
+    assert "启动本机语音识别服务" in check["fix_hint"]
+    assert "asr_transcribe" not in report["ready_modes"]

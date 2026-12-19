@@ -140,6 +140,10 @@ def load_settings(env_path: Path | None = None) -> Settings:
 _BEARER_RE = re.compile(r"(?i)\b(bearer\s+)([A-Za-z0-9._\-]{6,})")
 # 常见鉴权头 "Authorization: sk-xxxx"
 _SK_RE = re.compile(r"\bsk-[A-Za-z0-9_\-]{4,}")
+# 抖音 DTK v5 的 Key：dtk_ 前缀
+_DTK_RE = re.compile(r"\bdtk_[A-Za-z0-9_\-]{4,}")
+# 思源鉴权头 "Authorization: Token xxxx" 或裸 "Token xxxx"
+_TOKEN_HEADER_RE = re.compile(r"(?i)\b(token\s+)([A-Za-z0-9._\-]{6,})")
 # key=value / key: value 形式（API Key、token、secret、password）
 _KV_RE = re.compile(
     r"(?i)\b(api[_-]?key|access[_-]?token|auth[_-]?token|token|secret|password)"
@@ -156,6 +160,8 @@ def redact_secret(text: str) -> str:
 
     result = _COOKIE_RE.sub(r"\1\2***", text)
     result = _BEARER_RE.sub(r"\1***", result)
+    result = _TOKEN_HEADER_RE.sub(r"\1***", result)
+    result = _DTK_RE.sub("dtk_***", result)
     result = _SK_RE.sub("sk-***", result)
     result = _KV_RE.sub(r"\1\2***", result)
     return result

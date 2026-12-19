@@ -16,7 +16,7 @@ import httpx
 import yaml
 
 from clip_distill.cache import hash_file_sha256, read_text_cache
-from clip_distill.config import Settings, redact_secret
+from clip_distill.config import Settings, is_local_url, redact_secret
 from clip_distill.errors import (
     E_LLM_KEY_MISSING,
     E_PAID_BLOCKED,
@@ -132,6 +132,18 @@ def _ensure_coverage_banner(meta: dict[str, Any], distilled: str) -> str:
     return banner + distilled
 
 
+def _local_asr_enabled(settings: Settings) -> bool:
+    """ASR 地址指向本机回环地址时，视为无需密钥、不计费的本地免费语音识别。"""
+    base = str(getattr(settings, "asr_api_base", "") or "").strip()
+    return is_local_url(base)
+
+
+def _transcribe_reason(settings: Settings) -> str:
+    if _local_asr_enabled(settings):
+        return "需要本地免费语音识别（在本机运行，不产生云端费用）"
+    return "需要云端语音转录（按音频时长计费）"
+
+
 def _classify(target: str, settings: Settings) -> tuple[str, str]:
     """返回（分桶, 面向人类的理由）。纯本地判断，不访问网络。"""
     text = target.strip()
@@ -143,14 +155,14 @@ def _classify(target: str, settings: Settings) -> tuple[str, str]:
             return CATEGORY_CACHED_FREE, "抖音视频已命中本地缓存，直接复用，不再花钱"
         return (
             CATEGORY_MAY_NEED_PAID,
-            "抖音视频：有现成文案或已缓存则免费，否则需要云端语音转录（按音频时长计费）",
+            f"抖音视频：有现成文案或已缓存则免费，否则{_transcribe_reason(settings)}",
         )
     if _BILIBILI.can_handle(text):
         if _bili_cache_hit(text, settings):
             return CATEGORY_CACHED_FREE, "B站视频已命中本地缓存，直接复用，不再花钱"
         return (
             CATEGORY_MAY_NEED_PAID,
-            "B站视频：有字幕或已缓存则免费，否则需要云端语音转录（按音频时长计费）",
+            f"B站视频：有字幕或已缓存则免费，否则{_transcribe_reason(settings)}",
         )
     if _WEB.can_handle(text):
         if _text_cache_hit(settings, _web_source_key(text)):
@@ -162,7 +174,7 @@ def _classify(target: str, settings: Settings) -> tuple[str, str]:
             return CATEGORY_CACHED_FREE, "本地音视频已命中转录缓存，不再消耗转录费用"
         return (
             CATEGORY_MAY_NEED_PAID,
-            "本地音视频：需要云端语音转录（按音频时长计费）",
+            f"本地音视频：{_transcribe_reason(settings)}",
         )
     return CATEGORY_UNKNOWN, "既不是可识别的网页链接，也不是本地音视频文件"
 
@@ -179,13 +191,14 @@ def estimate_targets(targets: list[str], settings: Settings) -> dict[str, Any]:
 
     asr_base = str(getattr(settings, "asr_api_base", "") or "")
     llm_base = str(getattr(settings, "llm_api_base", "") or "")
+    asr_ready = bool(getattr(settings, "asr_api_key", "")) or _local_asr_enabled(settings)
     return {
         "ok": True,
         "total": len(targets),
         "summary": summary,
         "pricing_note": PRICING_NOTE,
         "data_destination": {
-            "asr": asr_base if getattr(settings, "asr_api_key", "") else "未启用",
+            "asr": asr_base if asr_ready else "未启用",
             "llm": llm_base if getattr(settings, "llm_api_key", "") else "未启用",
         },
         "items": items,
@@ -392,7 +405,11 @@ async def distill_markdown(
         )
 
     owns_client = client is None
-    http_client = client or httpx.AsyncClient(follow_redirects=True)
+    # 本机 Ollama / LM Studio 等回环地址跳过系统代理，避免开梯子时连不上。
+    llm_base = str(getattr(settings, "llm_api_base", "") or "")
+    http_client = client or httpx.AsyncClient(
+        follow_redirects=True, trust_env=not is_local_url(llm_base)
+    )
     try:
         if too_long and on_overflow == "chunk":
             distilled = await _distill_chunked(

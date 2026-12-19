@@ -5,6 +5,7 @@ import asyncio
 import hashlib
 from pathlib import Path
 from types import SimpleNamespace
+from typing import ClassVar
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -15,6 +16,7 @@ from clip_distill.cache import (
     write_meta_cache,
     write_text_cache,
 )
+from clip_distill.errors import E_ASR_KEY_MISSING, ClipError
 from clip_distill.extractors import base as xbase
 from clip_distill.extractors.local import LocalExtractor
 from clip_distill.extractors.web import WebExtractor
@@ -296,3 +298,93 @@ def test_local_extractor_cache_hit_never_reports_paid(
     assert result.cached is True
     assert result.paid_service_used == ""
     client.post.assert_not_called()
+
+
+class _FakeLocalAsrClient:
+    """记录参数与请求的假 AsyncClient，用来断言本机 ASR 绕过代理且不带 Key。"""
+
+    instances: ClassVar[list[_FakeLocalAsrClient]] = []
+
+    def __init__(self, **kwargs: object) -> None:
+        self.kwargs = kwargs
+        self.posts: list[tuple[str, dict[str, object]]] = []
+        self.closed = False
+        type(self).instances.append(self)
+
+    async def post(self, url: str, **kwargs: object) -> httpx.Response:
+        self.posts.append((url, kwargs))
+        return _json_response({"text": ASR_TEXT}, url)
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+
+def test_local_asr_is_free_without_key_and_bypasses_proxy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    media = tmp_path / "audio.mp3"
+    media.write_bytes(b"local-free-audio")
+    settings = _settings(
+        tmp_path,
+        asr_api_base="http://127.0.0.1:9000/v1",
+        asr_api_key="",
+    )
+    _FakeLocalAsrClient.instances = []
+    monkeypatch.setattr(xbase.httpx, "AsyncClient", _FakeLocalAsrClient)
+    shared_client = MagicMock()
+    shared_client.post = AsyncMock(side_effect=AssertionError("本机 ASR 必须用独立客户端"))
+
+    with (
+        patch.object(xbase.shutil, "which", return_value="/usr/bin/ffmpeg"),
+        patch.object(xbase.subprocess, "run", side_effect=_fake_ffmpeg),
+    ):
+        text, paid = asyncio.run(
+            xbase.transcribe_media_with_meta(
+                media, settings, shared_client, free_only=True
+            )
+        )
+
+    assert text == ASR_TEXT
+    assert paid == "", "本机免费 ASR 不得计入付费服务"
+    assert len(_FakeLocalAsrClient.instances) == 1
+    fake = _FakeLocalAsrClient.instances[0]
+    assert fake.kwargs["trust_env"] is False
+    assert fake.closed is True
+    url, kwargs = fake.posts[0]
+    assert url == "http://127.0.0.1:9000/v1/audio/transcriptions"
+    assert "Authorization" not in kwargs["headers"]
+    shared_client.post.assert_not_called()
+
+
+def test_local_asr_service_down_reports_actionable_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    media = tmp_path / "audio.mp3"
+    media.write_bytes(b"local-down-audio")
+    settings = _settings(
+        tmp_path,
+        asr_api_base="http://127.0.0.1:9000/v1",
+        asr_api_key="",
+    )
+
+    class _DownClient(_FakeLocalAsrClient):
+        async def post(self, url: str, **kwargs: object) -> httpx.Response:
+            raise httpx.ConnectError("connection refused", request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(xbase.httpx, "AsyncClient", _DownClient)
+    monkeypatch.setattr(xbase.asyncio, "sleep", AsyncMock())
+
+    with (
+        patch.object(xbase.shutil, "which", return_value="/usr/bin/ffmpeg"),
+        patch.object(xbase.subprocess, "run", side_effect=_fake_ffmpeg),
+        pytest.raises(ClipError) as exc,
+    ):
+        asyncio.run(
+            xbase.transcribe_media_with_meta(
+                media, settings, MagicMock(), free_only=True
+            )
+        )
+
+    assert exc.value.code == E_ASR_KEY_MISSING
+    assert "本地语音识别调用失败" in exc.value.message
+    assert "启动" in exc.value.next_step

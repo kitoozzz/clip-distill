@@ -1,4 +1,4 @@
-"""clip-distill 命令行入口：doctor / fetch / push / estimate / distill / batch。
+"""clip-distill 命令行入口：doctor / fetch / push / estimate / distill / batch / douyin-favorites。
 
 默认输出给人看，--json 输出机器可读结构，供任何 AI Agent 直接解析。
 """
@@ -22,6 +22,7 @@ from clip_distill.distill import (
     estimate_targets,
 )
 from clip_distill.doctor import format_doctor_report, run_doctor
+from clip_distill.douyin_favorites import FAVORITES_ACTIONS, fetch_favorites
 from clip_distill.errors import E_PAID_BLOCKED, ClipError
 from clip_distill.extractors import extract_one
 from clip_distill.models import ExtractResult
@@ -532,6 +533,80 @@ def cmd_batch(args: argparse.Namespace) -> int:
     return code
 
 
+def _favorites_params(raw: str) -> dict[str, str]:
+    """解析 --params 的 JSON 对象，供收藏夹接口透传附加查询参数。"""
+    try:
+        data = json.loads(raw)
+    except ValueError as err:
+        raise argparse.ArgumentTypeError(f"--params 必须是合法 JSON 对象：{err}") from err
+    if not isinstance(data, dict):
+        raise argparse.ArgumentTypeError('--params 必须是 JSON 对象，例如 \'{"count": 20}\'')
+    return {str(key): str(value) for key, value in data.items()}
+
+
+def _favorites_items(data: Any) -> list[dict[str, Any]]:
+    """从 DTK 返回里尽量挑出条目列表，兼容列表与常见信封字段。"""
+    if isinstance(data, list):
+        return [item for item in data if isinstance(item, dict)]
+    if isinstance(data, dict):
+        for key in ("items", "list", "data", "result", "results", "entries"):
+            value = data.get(key)
+            if isinstance(value, list):
+                return [item for item in value if isinstance(item, dict)]
+    return []
+
+
+def _print_favorites_human(payload: Mapping[str, Any]) -> None:
+    data = payload.get("data")
+    items = _favorites_items(data)
+    print(f"抖音收藏夹：{payload.get('action')}（{payload.get('endpoint')}）")
+    if not items:
+        print("未解析到列表条目，原始返回：")
+        print(json.dumps(data, ensure_ascii=False, indent=2, default=str))
+        return
+    print(f"共 {len(items)} 条：")
+    for index, item in enumerate(items, 1):
+        title = (
+            item.get("title")
+            or item.get("desc")
+            or item.get("name")
+            or item.get("collection_name")
+            or "(无标题)"
+        )
+        author = item.get("author")
+        if isinstance(author, dict):
+            author = author.get("nickname") or author.get("name") or ""
+        ident = item.get("aweme_id") or item.get("id") or item.get("collection_id") or ""
+        line = f"[{index}] {title}"
+        if author:
+            line += f" - {author}"
+        if ident:
+            line += f" ({ident})"
+        print(line)
+
+
+def cmd_douyin_favorites(args: argparse.Namespace) -> int:
+    as_json = bool(getattr(args, "json", False))
+    try:
+        settings = load_settings()
+        payload = asyncio.run(
+            fetch_favorites(
+                args.action,
+                settings,
+                collection_id=args.collection_id,
+                identity=args.identity,
+                extra_params=args.params or {},
+            )
+        )
+    except ClipError as err:
+        return _report_error(err, as_json)
+    if as_json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
+    else:
+        _print_favorites_human(payload)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--json", action="store_true", default=False, help="输出机器可读 JSON")
@@ -624,6 +699,33 @@ def build_parser() -> argparse.ArgumentParser:
     batch.add_argument(
         "--retry-failed", action="store_true", help="只重跑上次失败/暂停的条目"
     )
+
+    favorites = sub.add_parser(
+        "douyin-favorites",
+        parents=[common],
+        help="抖音收藏夹薄封装：调用 DTK v5 原生收藏夹接口（不写浏览器爬虫）",
+    )
+    favorites.add_argument(
+        "action",
+        nargs="?",
+        default="bookmarks",
+        choices=FAVORITES_ACTIONS,
+        help="collections=收藏夹列表 / bookmarks=收藏的视频 / collection=单个收藏夹内容，默认 bookmarks",
+    )
+    favorites.add_argument(
+        "--id", dest="collection_id", default="", help="收藏夹 ID（action=collection 时必填）"
+    )
+    favorites.add_argument(
+        "--identity",
+        default="",
+        help="DTK 身份 ID（v5.1.4+ 查询账号本人收藏夹必带）",
+    )
+    favorites.add_argument(
+        "--params",
+        type=_favorites_params,
+        default=None,
+        help='附加查询参数 JSON，例如 \'{"count": 20, "cursor": 0}\'',
+    )
     return parser
 
 
@@ -642,6 +744,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_distill(args)
     if command == "batch":
         return cmd_batch(args)
+    if command == "douyin-favorites":
+        return cmd_douyin_favorites(args)
     return cmd_doctor(args)
 
 

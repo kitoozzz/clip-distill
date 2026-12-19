@@ -102,6 +102,10 @@ def test_build_prompt_bundle_contains_template_and_source(tmp_path: Path) -> Non
     assert "web:abc123" in bundle
     assert "第一段原文" in bundle
     assert "https://example.com/post" in bundle
+    # 提示词里的 Frontmatter 必填字段必须与 validate_note 口径一致（含 coverage）
+    frontmatter_line = next(line for line in bundle.splitlines() if "Frontmatter" in line)
+    for field in ("title", "source_key", "source_url", "platform", "coverage"):
+        assert field in frontmatter_line
 
 
 def test_push_markdown_reports_offline_and_keeps_local_file(tmp_path: Path) -> None:

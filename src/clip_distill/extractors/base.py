@@ -1,4 +1,4 @@
-"""提取器共享契约：协议、yt-dlp 选项、字幕解析、云端语音转录。
+"""提取器共享契约：协议、yt-dlp 选项、字幕解析、语音转录（本地免费或云端）。
 
 所有平台都只依赖这里，平台之间互不引用，因此不存在循环导入。
 """
@@ -18,7 +18,7 @@ import httpx
 import yt_dlp
 
 from clip_distill.cache import hash_file_sha256, read_audio_cache, write_audio_cache
-from clip_distill.config import Settings
+from clip_distill.config import Settings, is_local_url
 from clip_distill.errors import (
     E_ASR_KEY_MISSING,
     E_COOKIE_INVALID,
@@ -225,9 +225,13 @@ async def transcribe_media_with_meta(
     *,
     free_only: bool,
 ) -> tuple[str, str]:
-    """32kbps / 16kHz / 单声道切分（300s）后并发上传 ASR。
+    """32kbps / 16kHz / 单声道切分（300s）后并发调用 ASR。
 
-    返回 `(文本, 用掉的付费服务)`：命中音频 SHA-256 缓存时第二项为空串（不花钱），
+    ASR 地址是本机回环地址时视为本地免费语音识别：不需要 ASR_API_KEY，
+    `--free` 放行，独立建 `trust_env=False` 的客户端绕过系统代理，且不计付费服务。
+    其他地址按云端 ASR 处理，仍需 Key 与用户授权。
+
+    返回 `(文本, 用掉的付费服务)`：命中音频 SHA-256 缓存或使用本地 ASR 时第二项为空串；
     真正调用云端 ASR 时形如 `asr:api.siliconflow.cn`，供上层如实记账。
 
     顺序是刻意的：先查音频 SHA-256 缓存，命中就不花一分钱，`--free` 下也照样能用。
@@ -237,11 +241,13 @@ async def transcribe_media_with_meta(
     if cached:
         return cached, ""
 
-    if free_only:
+    base = str(getattr(settings, "asr_api_base", "") or DEFAULT_ASR_BASE).rstrip("/")
+    local_asr = is_local_url(base)
+    if free_only and not local_asr:
         raise ClipError(
             E_PAID_BLOCKED,
             "当前为免费模式，已阻止调用云端语音转录",
-            "去掉 --free 或配置字幕后重试",
+            "去掉 --free 或配置字幕后重试；也可以把 ASR_API_BASE 指向本机免费语音服务",
         )
 
     if not shutil.which("ffmpeg"):
@@ -252,78 +258,97 @@ async def transcribe_media_with_meta(
         )
 
     api_key = str(getattr(settings, "asr_api_key", "") or "").strip()
-    if not api_key:
+    if not api_key and not local_asr:
         raise ClipError(
             E_ASR_KEY_MISSING,
             "未配置 ASR_API_KEY，无法执行云端语音转录",
-            "在 .env 中填入 ASR_API_KEY，或改用带字幕的分集/本地已有字幕",
+            "在 ~/.config/clip-distill/.env 中填入 ASR_API_KEY，或改用本地免费语音服务 / 带字幕内容",
         )
 
-    base = str(getattr(settings, "asr_api_base", "") or DEFAULT_ASR_BASE).rstrip("/")
-    paid_service_used = f"asr:{urlsplit(base).hostname or base}"
+    paid_service_used = "" if local_asr else f"asr:{urlsplit(base).hostname or base}"
     model = str(getattr(settings, "asr_model", "") or DEFAULT_ASR_MODEL)
     concurrency = max(1, int(getattr(settings, "asr_concurrency", 4) or 4))
     semaphore = asyncio.Semaphore(concurrency)
+    # 本机语音服务必须绕开系统代理；云端沿用调用方传入的共享客户端。
+    asr_client = (
+        httpx.AsyncClient(trust_env=False, follow_redirects=True) if local_asr else client
+    )
+    owns_client = local_asr
 
-    with tempfile.TemporaryDirectory(prefix="clip_asr_") as tmp:
-        out_template = str(Path(tmp) / "seg_%03d.mp3")
-        command = [
-            "ffmpeg", "-y", "-i", str(media_path), "-vn",
-            "-ac", "1", "-ar", "16000", "-b:a", "32k",
-            "-f", "segment", "-segment_time", "300", out_template,
-        ]
-        result = await asyncio.to_thread(
-            subprocess.run, command, capture_output=True, text=True
-        )
-        if result.returncode != 0:
-            raise ClipError(
-                E_NO_MEDIA,
-                f"ffmpeg 抽音切分失败: {result.stderr[-300:]}",
-                "确认文件可被 ffmpeg 解码，或换一条源文件重试",
+    try:
+        with tempfile.TemporaryDirectory(prefix="clip_asr_") as tmp:
+            out_template = str(Path(tmp) / "seg_%03d.mp3")
+            command = [
+                "ffmpeg", "-y", "-i", str(media_path), "-vn",
+                "-ac", "1", "-ar", "16000", "-b:a", "32k",
+                "-f", "segment", "-segment_time", "300", out_template,
+            ]
+            result = await asyncio.to_thread(
+                subprocess.run, command, capture_output=True, text=True
             )
+            if result.returncode != 0:
+                raise ClipError(
+                    E_NO_MEDIA,
+                    f"ffmpeg 抽音切分失败: {result.stderr[-300:]}",
+                    "确认文件可被 ffmpeg 解码，或换一条源文件重试",
+                )
 
-        segments = sorted(Path(tmp).glob("seg_*.mp3"))
-        if not segments:
-            raise ClipError(
-                E_NO_MEDIA,
-                "ffmpeg 未产出音频分段",
-                "确认源文件包含音轨后重试",
-            )
+            segments = sorted(Path(tmp).glob("seg_*.mp3"))
+            if not segments:
+                raise ClipError(
+                    E_NO_MEDIA,
+                    "ffmpeg 未产出音频分段",
+                    "确认源文件包含音轨后重试",
+                )
 
-        async def transcribe_one(segment: Path) -> str:
-            async with semaphore:
-                for attempt in (1, 2):
-                    try:
-                        response = await client.post(
-                            f"{base}/audio/transcriptions",
-                            headers={"Authorization": f"Bearer {api_key}"},
-                            data={"model": model},
-                            files={
-                                "file": (
-                                    segment.name,
-                                    segment.read_bytes(),
-                                    "audio/mpeg",
-                                )
-                            },
-                            timeout=120,
-                        )
-                        response.raise_for_status()
-                        return str(response.json().get("text") or "").strip()
-                    except Exception:
-                        if attempt == 2:
-                            raise
-                        await asyncio.sleep(1.5)
-            return ""
+            auth_headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
 
-        try:
-            parts = await asyncio.gather(*(transcribe_one(seg) for seg in segments))
-        except Exception as err:
-            # 可选错误码里没有专门的「ASR 服务异常」，用密钥缺失码承载并给出真实原因。
-            raise ClipError(
-                E_ASR_KEY_MISSING,
-                f"云端语音转录调用失败: {err}",
-                "检查 ASR_API_KEY / ASR_API_BASE 是否有效，或稍后重试",
-            ) from err
+            async def transcribe_one(segment: Path) -> str:
+                async with semaphore:
+                    for attempt in (1, 2):
+                        try:
+                            response = await asr_client.post(
+                                f"{base}/audio/transcriptions",
+                                headers=auth_headers,
+                                data={"model": model},
+                                files={
+                                    "file": (
+                                        segment.name,
+                                        segment.read_bytes(),
+                                        "audio/mpeg",
+                                    )
+                                },
+                                timeout=120,
+                            )
+                            response.raise_for_status()
+                            return str(response.json().get("text") or "").strip()
+                        except Exception:
+                            if attempt == 2:
+                                raise
+                            await asyncio.sleep(1.5)
+                return ""
+
+            try:
+                parts = await asyncio.gather(
+                    *(transcribe_one(seg) for seg in segments)
+                )
+            except Exception as err:
+                # 可选错误码里没有专门的「ASR 服务异常」，用密钥缺失码承载并给出真实原因。
+                if local_asr:
+                    raise ClipError(
+                        E_ASR_KEY_MISSING,
+                        f"本地语音识别调用失败: {err}",
+                        "确认本机语音服务已启动（重启电脑后需重新启动），"
+                        "并检查 ~/.config/clip-distill/.env 中的 ASR_API_BASE 是否正确",
+                    ) from err
+                raise ClipError(
+                    E_ASR_KEY_MISSING,
+                    f"云端语音转录调用失败: {err}",
+                    "检查 ASR_API_KEY / ASR_API_BASE 是否有效，或稍后重试",
+                ) from err
+    finally:
+        if owns_client:
+            await asr_client.aclose()
 
     text = "\n".join(part for part in parts if part).strip()
     if text:
