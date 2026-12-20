@@ -327,7 +327,10 @@ curl -sS -X POST "$DTK_API/api/v1/admin/api-keys" \
 ```
 
 - `name`：1~128 位，按用途/主机命名，例如 `clip-distill`。
-- `scopes`：抓抖音**必须**带 `douyin:read`；需要 TikTok 再带 `tiktok:read`，不需要可以去掉。只给读权限，不要给 `admin` 或 `identity:manage`。
+- `scopes`：按场景最小权限分配，抓抖音**必须**带 `douyin:read`：
+  - **只抓公开视频**：`["douyin:read"]`（需要 TikTok 再加 `tiktok:read`）。
+  - **需要查本人收藏夹**：`["douyin:read", "identity:manage"]`（调用收藏夹接口带 `--identity` 时 DTK 要求具备 `identity:manage`）。
+  - **安全提醒**：遵循最小权限原则，非管理用途不要给 `admin` 权限；不需要查收藏夹时也不要多给 `identity:manage`。
 - 可选字段：`rate_limit`（每分钟请求数）、`expires_at`（未来 ISO 时间；过期即失效）。
 - 响应形如：
 
@@ -573,7 +576,13 @@ curl -sS -X POST "$DTK_API/api/v1/admin/identities/import" \
   --data-binary @dtk-import-preview.json
 ```
 
-成功返回 `data.stored: true` 与 `data.identity_id`。之后清理临时文件与会话 Cookie（Cookie 内容已加密存入 DTK 数据库）：
+成功返回 `data.stored: true` 与 `data.identity_id`。**请把 `data.identity_id` 记入 `~/.config/clip-distill/.env` 的 `DTK_IDENTITY_ID=`**，后续查抖音收藏夹可免传 `--identity`：
+
+```dotenv
+DTK_IDENTITY_ID=<刚才返回的 identity_id>
+```
+
+之后清理临时文件与会话 Cookie（Cookie 内容已加密存入 DTK 数据库）：
 
 ```bash
 rm -f cookies.txt dtk-import-preview.json "$COOKIE_JAR"
@@ -583,6 +592,18 @@ PowerShell 清理临时文件：
 
 ```powershell
 Remove-Item -Force -ErrorAction SilentlyContinue cookies.txt, dtk-import-preview.json, $COOKIE_JAR
+```
+
+如果后续忘了 `identity_id`，可通过 DTK 接口直接查询已有身份列表（需管理员会话 `dtk_session` cookie 或具备对应管理权限，Agent 无需直查数据库）：
+
+```bash
+# Bash
+curl -sS -b "$COOKIE_JAR" "$DTK_API/api/v1/admin/identities"
+```
+
+```powershell
+# PowerShell 5.1
+curl.exe -sS -b "$COOKIE_JAR" "$DTK_API/api/v1/admin/identities"
 ```
 
 - 控制台「身份池」页面（`http://127.0.0.1:8000/`）也能看到刚导入的身份，之后可在抽屉里检查登录态、备注和轮换范围。
@@ -641,16 +662,16 @@ uv run clip-distill fetch "<抖音分享口令或链接>" --save --json
 
 ### 抖音收藏夹（DTK v5 原生接口 + `clip-distill douyin-favorites`）
 
-抖音收藏夹不需要浏览器爬虫，直接用 DTK v5 的原生收藏夹接口（需已按步骤 4 导入**小号登录态 Cookie**，Key 带 `douyin:read` 作用域）：
+抖音收藏夹不需要浏览器爬虫，直接用 DTK v5 的原生收藏夹接口（需已按步骤 4 导入**小号登录态 Cookie**，且 Key 同时具备 **`douyin:read` 和 `identity:manage`** 权限）：
 
 | 用途 | DTK v5 接口 | 薄封装命令 |
 | --- | --- | --- |
 | 收藏夹列表 | `GET /api/v1/douyin/user/collections` | `clip-distill douyin-favorites collections --identity <身份ID> --json` |
 | 跨全部收藏夹的收藏视频 | `GET /api/v1/douyin/user/bookmarks` | `clip-distill douyin-favorites bookmarks --identity <身份ID> --json` |
-| 单个收藏夹内容 | `GET /api/v1/douyin/collection`（带 `collection_id`） | `clip-distill douyin-favorites collection --id <收藏夹ID> --identity <身份ID> --json` |
+| 单个收藏夹内容 | `GET /api/v1/douyin/collection/posts`（带 `collection_id`） | `clip-distill douyin-favorites collection --id <收藏夹ID> --identity <身份ID> --json` |
 
-- `<身份ID>` 是导入 Cookie 成功响应里的 `data.identity_id`，也可在控制台「身份池」页面查看；DTK v5.1.4 起查询账号本人的收藏夹必须带 `identity`，否则会返回 `400 INVALID_PARAM`（`details.field` 为 `identity`）。
-- 分页等附加查询参数用 `--params '{"count": 20}'` 原样透传给 DTK（参数名以你实例 `/docs` 为准）。
+- `<身份ID>` 是导入 Cookie 成功响应里的 `data.identity_id`，也可通过 `GET /api/v1/admin/identities`（需管理员会话或管理权限）或在控制台「身份池」页面查看；DTK v5.1.4 起查询账号本人的收藏夹必须带 `identity`，否则会返回 `400 INVALID_PARAM`（`details.field` 为 `identity`）。若已在 `~/.config/clip-distill/.env` 配置 `DTK_IDENTITY_ID`，命令行可省略 `--identity`。
+- `douyin-favorites` 已默认带 `wait=30` 并按 `wait + 15s` 动态调整超时，遇到 HTTP 202 会明确报错（带 `task_id`）而不是误报成功。分页或更长等待时间等附加参数用 `--params '{"count": 20, "wait": 60}'` 原样透传给 DTK（参数名以你实例 `/docs` 为准）。
 - 拿到结果里的视频链接或分享口令后，再交给 `clip-distill fetch` / `clip-distill batch` 采集与总结；无文案视频按本地免费或云端 ASR 的配置决定是否计费。
 - PowerShell 里 JSON 参数用单引号包住：`--params '{"count": 20}'`。
 
@@ -702,7 +723,7 @@ uv run clip-distill doctor --json
 | `401 UNAUTHENTICATED`，且没有任何“未初始化”提示 | 没有管理员账号，或 Key 无效 / 过期 / 撤销 | 先按步骤 2 建管理员，再按步骤 3 签发 / 更新 Key |
 | `503 IDENTITY_POOL_EXHAUSTED`（“当前无可用身份”） | 身份池为空；默认 compose 没开 browser profile | 按步骤 4 导入 Cookie，或按步骤 1.2 开 `--profile browser` |
 | `INVALID_PARAM`，`details` 含 `profile: "Chrome154"`、`drift: 5` | 导入的 UA 版本高于内置指纹，drift 超出容差 | 用带 `Chrome/154.0.0.0` 的完整 UA 重新导入，并设 `language: "zh-CN"`、`timezone: "Asia/Shanghai"` |
-| `403 FORBIDDEN_SCOPE` | Key 缺少 `douyin:read`；或拿只读 Key 调了 `/api/v1/admin/identities/import` | 重新签发带 `douyin:read` 的 Key；导入/管理操作改用管理员会话 `dtk_session` cookie |
+| `403 FORBIDDEN_SCOPE` | Key 缺少 `douyin:read`；查收藏夹带 `--identity` 时缺 `identity:manage`；或拿只读 Key 调了 `/api/v1/admin/identities/import` | 公开视频需 `douyin:read`，查本人收藏夹需同时带 `douyin:read` 和 `identity:manage`；导入/管理操作改用管理员会话 `dtk_session` cookie |
 | 预检 `missing_required` 含 `ttwid` | Cookie 不完整或没导出 `douyin.com` 的必需 Cookie | 重新在 `www.douyin.com` 登录后导出完整 Cookie |
 | 预检 `authenticated: false` | 没带上 `sessionid` / `sid_guard` 等登录态 Cookie | 确认导出时已登录小号；只导游客 Cookie 也能用，但没有登录态能力 |
 | 预检 `warnings` 出现 `logged_in_session` | 导入的是登录态 Cookie，等同账号密码 | 正常提示；确认是小号，记录 `expires_at`，到期前轮换 |

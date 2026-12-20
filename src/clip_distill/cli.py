@@ -545,14 +545,20 @@ def _favorites_params(raw: str) -> dict[str, str]:
 
 
 def _favorites_items(data: Any) -> list[dict[str, Any]]:
-    """从 DTK 返回里尽量挑出条目列表，兼容列表与常见信封字段。"""
+    """从 DTK 返回里尽量挑出条目列表，兼容列表与常见嵌套信封字段。"""
     if isinstance(data, list):
         return [item for item in data if isinstance(item, dict)]
     if isinstance(data, dict):
-        for key in ("items", "list", "data", "result", "results", "entries"):
+        for key in ("items", "list", "results", "entries", "data", "result"):
             value = data.get(key)
             if isinstance(value, list):
                 return [item for item in value if isinstance(item, dict)]
+        for key in ("data", "result", "results"):
+            value = data.get(key)
+            if isinstance(value, dict):
+                found = _favorites_items(value)
+                if found:
+                    return found
     return []
 
 
@@ -718,7 +724,7 @@ def build_parser() -> argparse.ArgumentParser:
     favorites.add_argument(
         "--identity",
         default="",
-        help="DTK 身份 ID（v5.1.4+ 查询账号本人收藏夹必带）",
+        help="DTK 身份 ID（v5.1.4+ 查询账号本人收藏夹必带，留空时回退使用 DTK_IDENTITY_ID）",
     )
     favorites.add_argument(
         "--params",

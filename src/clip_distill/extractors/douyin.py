@@ -276,10 +276,16 @@ async def _call_dtk(
         except httpx.HTTPError as err:
             raise ClipError(
                 E_NO_MEDIA,
-                f"DTK 接口不可用: {err}",
+                f"DTK 接口不可用: {redact_secret(str(err))}",
                 "确认 DTK 自托管服务已启动（重启电脑后需重新启动），"
                 "并按 docs/dtk-setup.md 排障后重试",
             ) from err
+        if response.status_code == 202:
+            raise ClipError(
+                E_NO_MEDIA,
+                "DTK 任务仍在后台执行（202），15 秒内未返回结果",
+                "稍后重试该链接；若持续超时，检查 DTK 上游网络与身份池状态",
+            )
         return _pick(response.json(), from_api=True)
     finally:
         if owns_client:

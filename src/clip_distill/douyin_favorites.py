@@ -17,10 +17,11 @@ from clip_distill.extractors.douyin import _parse_dtk_error
 FAVORITES_PATHS: dict[str, str] = {
     "collections": "/api/v1/douyin/user/collections",
     "bookmarks": "/api/v1/douyin/user/bookmarks",
-    "collection": "/api/v1/douyin/collection",
+    "collection": "/api/v1/douyin/collection/posts",
 }
 FAVORITES_ACTIONS = tuple(FAVORITES_PATHS)
 TIMEOUT = 30
+DEFAULT_WAIT = 30
 
 
 def _dtk_root(url: str) -> str:
@@ -69,10 +70,21 @@ async def fetch_favorites(
     params: dict[str, str] = {}
     if action == "collection":
         params["collection_id"] = collection_id
-    if identity:
-        params["identity"] = identity
+    effective_identity = (
+        identity.strip()
+        or str(getattr(settings, "dtk_identity_id", "") or "").strip()
+    )
+    if effective_identity:
+        params["identity"] = effective_identity
     if extra_params:
         params.update({str(key): str(value) for key, value in extra_params.items()})
+    params.setdefault("wait", str(DEFAULT_WAIT))
+    try:
+        wait_seconds = float(params["wait"])
+    except (TypeError, ValueError):
+        request_timeout: float = TIMEOUT + 15
+    else:
+        request_timeout = max(TIMEOUT, wait_seconds + 15)
 
     token = str(getattr(settings, "dtk_api_key", "") or "").strip()
     headers = dict(DEFAULT_HEADERS)
@@ -88,7 +100,7 @@ async def fetch_favorites(
     try:
         try:
             resp = await http_client.get(
-                endpoint, params=params, headers=headers, timeout=TIMEOUT
+                endpoint, params=params, headers=headers, timeout=request_timeout
             )
         except httpx.HTTPError as err:
             raise ClipError(
@@ -97,6 +109,25 @@ async def fetch_favorites(
                 "确认 DTK 自托管服务已启动（重启电脑后需重新启动），"
                 "并按 docs/dtk-setup.md 排障后重试",
             ) from err
+
+        if resp.status_code == 202:
+            task_id = ""
+            try:
+                body = resp.json()
+            except ValueError:
+                body = None
+            if isinstance(body, dict):
+                data_node = body.get("data")
+                raw_task_id = body.get("task_id") or (
+                    data_node.get("task_id") if isinstance(data_node, dict) else ""
+                )
+                task_id = redact_secret(str(raw_task_id or "").strip())
+            task_hint = f"（task_id: {task_id}）" if task_id else ""
+            raise ClipError(
+                E_NO_MEDIA,
+                f"DTK 任务仍在后台执行，未拿到列表（HTTP 202）{task_hint}",
+                '可调大等待时间，例如加 --params \'{"wait": 60}\' 或稍后重试',
+            )
 
         if resp.status_code >= 400:
             code, reason = _parse_dtk_error(resp)
@@ -108,11 +139,23 @@ async def fetch_favorites(
             detail = redact_secret(" ".join(parts))
             haystack = f"{code} {reason}".lower()
             if resp.status_code in (401, 403) or "unauthenticated" in haystack:
+                if "forbidden_scope" in haystack or (
+                    resp.status_code == 403 and effective_identity
+                ):
+                    next_step = (
+                        "使用 `--identity` 查收藏夹需要 Key 同时具备 "
+                        "`douyin:read` 和 `identity:manage` 权限；"
+                        "请按 docs/dtk-setup.md 重新签发 Key 后重试"
+                    )
+                else:
+                    next_step = (
+                        "按 docs/dtk-setup.md 检查管理员是否已初始化、"
+                        "DTK_API_KEY 是否有效且具备所需权限后重试"
+                    )
                 raise ClipError(
                     E_DOUYIN_403,
                     f"DTK 收藏夹接口拒绝访问（{detail}）",
-                    "按 docs/dtk-setup.md 检查 DTK_API_KEY 是否具备 douyin:read 权限、"
-                    "以及是否已导入登录态 Cookie 后重试",
+                    next_step,
                 )
             raise ClipError(
                 E_NO_MEDIA,

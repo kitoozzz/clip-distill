@@ -82,7 +82,7 @@ def test_favorites_collection_maps_id_and_derives_root() -> None:
 
     asyncio.run(run())
 
-    assert captured["path"] == "/api/v1/douyin/collection"
+    assert captured["path"] == "/api/v1/douyin/collection/posts"
     assert captured["params"]["collection_id"] == "c123"
 
 
@@ -232,3 +232,150 @@ def test_cli_favorites_human_lists_items(
     assert "第一条收藏" in out
     assert "某作者" in out
     assert "(7301)" in out
+
+
+def test_favorites_default_wait_and_custom_wait_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recorded: list[tuple[dict[str, str], float]] = []
+
+    class FakeClient:
+        def __init__(self, **kwargs: Any) -> None:
+            pass
+
+        async def get(self, url: str, **kwargs: Any) -> httpx.Response:
+            recorded.append((dict(kwargs["params"]), float(kwargs["timeout"])))
+            return httpx.Response(
+                200,
+                json={"data": []},
+                request=httpx.Request("GET", url),
+            )
+
+        async def aclose(self) -> None:
+            pass
+
+    monkeypatch.setattr(douyin_favorites.httpx, "AsyncClient", FakeClient)
+
+    asyncio.run(fetch_favorites("bookmarks", _settings()))
+    asyncio.run(
+        fetch_favorites("bookmarks", _settings(), extra_params={"wait": "60"})
+    )
+    asyncio.run(
+        fetch_favorites("bookmarks", _settings(), extra_params={"wait": "bad"})
+    )
+
+    assert recorded[0][0]["wait"] == "30"
+    assert recorded[0][1] == 45.0
+    assert recorded[1][0]["wait"] == "60"
+    assert recorded[1][1] == 75.0
+    assert recorded[2][0]["wait"] == "bad"
+    assert recorded[2][1] == 45.0
+
+
+def test_favorites_202_raises_error_instead_of_fake_success() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            202,
+            json={"success": True, "data": {"task_id": "task-abc-123"}},
+            request=request,
+        )
+
+    async def run() -> None:
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(handler)
+        ) as client:
+            await fetch_favorites("bookmarks", _settings(), client=client)
+
+    with pytest.raises(ClipError) as exc:
+        asyncio.run(run())
+
+    assert exc.value.code == E_NO_MEDIA
+    assert "task-abc-123" in exc.value.message
+    assert "仍在后台执行" in exc.value.message
+    assert '"wait": 60' in exc.value.next_step
+
+
+def test_favorites_identity_falls_back_to_settings() -> None:
+    captured: dict[str, Any] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["params"] = dict(request.url.params)
+        return httpx.Response(200, json={"data": []}, request=request)
+
+    async def run() -> None:
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(handler)
+        ) as client:
+            await fetch_favorites(
+                "bookmarks",
+                _settings(dtk_identity_id="env-id-7"),
+                client=client,
+            )
+
+    asyncio.run(run())
+
+    assert captured["params"]["identity"] == "env-id-7"
+
+
+def test_favorites_403_with_identity_hints_identity_manage() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            403,
+            json={"error": {"code": "FORBIDDEN_SCOPE", "message": "missing scope"}},
+            request=request,
+        )
+
+    async def run() -> None:
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(handler)
+        ) as client:
+            await fetch_favorites(
+                "bookmarks",
+                _settings(),
+                identity="id-1",
+                client=client,
+            )
+
+    with pytest.raises(ClipError) as exc:
+        asyncio.run(run())
+
+    assert exc.value.code == E_DOUYIN_403
+    assert "douyin:read" in exc.value.next_step
+    assert "identity:manage" in exc.value.next_step
+
+
+def test_favorites_401_with_identity_does_not_misreport_scope() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            401,
+            json={"error": {"code": "UNAUTHENTICATED", "message": "invalid key"}},
+            request=request,
+        )
+
+    async def run() -> None:
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(handler)
+        ) as client:
+            await fetch_favorites(
+                "bookmarks",
+                _settings(dtk_identity_id="env-id-7"),
+                client=client,
+            )
+
+    with pytest.raises(ClipError) as exc:
+        asyncio.run(run())
+
+    assert exc.value.code == E_DOUYIN_403
+    assert "identity:manage" not in exc.value.next_step
+    assert "DTK_API_KEY" in exc.value.next_step
+
+
+def test_cli_favorites_items_unwraps_nested_envelopes() -> None:
+    nested = {
+        "success": True,
+        "data": {"result": {"items": [{"aweme_id": "1001", "title": "嵌套条目"}]}},
+    }
+    simple = {"data": {"items": [{"aweme_id": "1002", "title": "单层条目"}]}}
+
+    assert cli._favorites_items(nested)[0]["aweme_id"] == "1001"
+    assert cli._favorites_items(simple)[0]["aweme_id"] == "1002"

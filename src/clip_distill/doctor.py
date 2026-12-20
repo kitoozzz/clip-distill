@@ -460,6 +460,40 @@ def _check_asr(settings: Settings | None) -> dict[str, Any]:
     )
 
 
+def _dtk_scope_summary(probe_url: str, headers: dict[str, str]) -> str:
+    """best-effort 查询 /api/v1/auth/me 解析 scopes，失败或非 200 一律静默跳过。"""
+    parts = urlsplit(probe_url)
+    if not (parts.scheme and parts.netloc):
+        return ""
+    me_url = f"{parts.scheme}://{parts.netloc}/api/v1/auth/me"
+    try:
+        resp = httpx.get(
+            me_url,
+            headers=headers,
+            timeout=2.0,
+            trust_env=not is_local_url(me_url),
+        )
+    except (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError):
+        return ""
+    if resp.status_code != 200:
+        return ""
+    try:
+        payload = resp.json()
+    except ValueError:
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+    raw_scopes = payload.get("scopes")
+    if raw_scopes is None and isinstance(payload.get("data"), dict):
+        raw_scopes = payload["data"].get("scopes")
+    if not isinstance(raw_scopes, list):
+        return ""
+    scopes = {str(item).strip() for item in raw_scopes if str(item).strip()}
+    if "identity:manage" in scopes or "admin" in scopes:
+        return "支持公开视频与收藏夹"
+    return "仅支持公开视频（查收藏夹需补 identity:manage 权限）"
+
+
 def _check_dtk(settings: Settings | None) -> dict[str, Any]:
     """探测 DTK_API_URL：未配置提示按手册搭建，已配置则做真实连通性与鉴权检查。"""
     url = _text(settings, "dtk_api_url", "DTK_API_URL")
@@ -555,13 +589,18 @@ def _check_dtk(settings: Settings | None) -> dict[str, Any]:
             "按 docs/dtk-setup.md 核对 DTK_API_URL 的接口路径、Key 权限范围与登录态 Cookie 后重试",
         )
 
+    detail = f"{url} 可连通（HTTP {resp.status_code}）"
+    if token and headers:
+        scope_note = _dtk_scope_summary(probe_url, headers)
+        if scope_note:
+            detail += f"；{scope_note}"
     return _check(
         "dtk_api_url",
         "DTK_API_URL",
         TIER_MEDIA,
         STATUS_OK,
         "抖音自托管引擎采集",
-        f"{url} 可连通（HTTP {resp.status_code}）",
+        detail,
     )
 
 

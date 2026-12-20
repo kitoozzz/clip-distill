@@ -179,7 +179,7 @@
 
 **为什么会出现**
 
-抖音的媒体 CDN 有防盗链，下载时必须带正确的 `Referer` 和 `User-Agent`；接口侧还有风控，短时间多次请求、IP 异常、cookie 缺失都会返回 403。若走 DTK，返回 401/403 还可能是管理员未初始化（`401 UNAUTHENTICATED`）、`DTK_API_KEY` 无效/过期或权限范围不足（`403 FORBIDDEN_SCOPE`，如 Key 缺 `douyin:read`）。抖音风控严，**DTK 是唯一稳定方案**；抖音提取器已彻底移除 `yt-dlp` 回退，没配 DTK 时会直接报错引导搭建，不要再用 `yt-dlp` 直试或连续重抓。
+抖音的媒体 CDN 有防盗链，下载时必须带正确的 `Referer` 和 `User-Agent`；接口侧还有风控，短时间多次请求、IP 异常、cookie 缺失都会返回 403。若走 DTK，返回 401/403 还可能是管理员未初始化（`401 UNAUTHENTICATED`）、`DTK_API_KEY` 无效/过期或权限范围不足（`403 FORBIDDEN_SCOPE`，如 Key 缺 `douyin:read`，或查收藏夹带 `--identity` 时缺 `identity:manage`）。抖音风控严，**DTK 是唯一稳定方案**；抖音提取器已彻底移除 `yt-dlp` 回退，没配 DTK 时会直接报错引导搭建，不要再用 `yt-dlp` 直试或连续重抓。
 
 **已保住什么（是否丢数据）**
 
@@ -187,7 +187,7 @@
 
 **3 步解决法**
 
-1. 先别重试，确认采集通道：如果已配 DTK，先请求 `/api/v1/douyin/trending` 自检服务是否正常；返回 `401 UNAUTHENTICATED` 时去 DTK 后台确认管理员已初始化、Key 有效；返回 `403 FORBIDDEN_SCOPE` 时检查 Key 是否带 `douyin:read`，步骤见 [`docs/dtk-setup.md`](dtk-setup.md)。
+1. 先别重试，确认采集通道：如果已配 DTK，先请求 `/api/v1/douyin/trending` 自检服务是否正常；返回 `401 UNAUTHENTICATED` 时去 DTK 后台确认管理员已初始化、Key 有效；返回 `403 FORBIDDEN_SCOPE` 时检查 Key 权限——抓公开视频需 `douyin:read`，查本人收藏夹带 `--identity` 还必须同时具备 `identity:manage`，步骤见 [`docs/dtk-setup.md`](dtk-setup.md)。
 2. 还没配 DTK 时，不要拿 `yt-dlp` 白试：抖音只走 DTK，直接按 [`docs/dtk-setup.md`](dtk-setup.md) 搭好 DTK v5，并导入**小号** Cookie 或开启 browser profile；导入/切换 UA 一律用 **Chrome/154**（超过 Chrome/154 会触发 `INVALID_PARAM` / drift 校验）。Windows 上 `YTDLP_COOKIES_FROM_BROWSER` 留空，改用 `YTDLP_COOKIES_FILE`；Chrome v20 App-Bound 无法外部解密，不要复制 Chrome Profile 目录。
 3. 若仍 403：确认身份池没有耗尽（`IDENTITY_POOL_EXHAUSTED` 在没有 browser profile 时不会 10 秒后自动恢复，需补小号 Cookie 或开启 browser profile）、确认 Cookie 未过期（看 `expires_at`）、放慢频率并单条重试；也可先把视频下载到本地，再用本地文件模式采集。
 

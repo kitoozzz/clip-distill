@@ -125,7 +125,7 @@ clip-distill douyin-favorites bookmarks --identity <身份ID> --json
 clip-distill douyin-favorites collection --id <收藏夹ID> --identity <身份ID> --json
 ```
 
-复用 `~/.config/clip-distill/.env` 中的 `DTK_API_URL` 与 `DTK_API_KEY`，本机地址自动绕过代理，零浏览器爬虫依赖。详细搭建见 [`dtk-setup.md`](dtk-setup.md)。
+复用 `~/.config/clip-distill/.env` 中的 `DTK_API_URL` 与 `DTK_API_KEY`（Key 需同时具备 `douyin:read` 和 `identity:manage` 权限），支持 `DTK_IDENTITY_ID` 作为 `--identity` 的默认值；默认带 `wait=30` 并按 `wait + 15s` 动态调整超时（需更长等待可传 `--params '{"wait": 60}'`），本机地址自动绕过代理，零浏览器爬虫依赖。详细搭建见 [`dtk-setup.md`](dtk-setup.md)。
 
 ## 接 Agent 后的提炼成本策略
 

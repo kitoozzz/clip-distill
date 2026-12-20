@@ -56,6 +56,7 @@ class Settings:
     # 2. 抖音自托管引擎
     dtk_api_url: str = ""
     dtk_api_key: str = ""
+    dtk_identity_id: str = ""
 
     # 3. 批量提炼 LLM
     llm_api_base: str = DEFAULT_LLM_API_BASE
@@ -123,6 +124,7 @@ def load_settings(env_path: Path | None = None) -> Settings:
         asr_concurrency=_env_int("ASR_CONCURRENCY", DEFAULT_ASR_CONCURRENCY),
         dtk_api_url=_env_str("DTK_API_URL"),
         dtk_api_key=_env_str("DTK_API_KEY"),
+        dtk_identity_id=_env_str("DTK_IDENTITY_ID"),
         llm_api_base=_env_str("LLM_API_BASE", DEFAULT_LLM_API_BASE),
         llm_api_key=_env_str("LLM_API_KEY"),
         llm_model=_env_str("LLM_MODEL", DEFAULT_LLM_MODEL),

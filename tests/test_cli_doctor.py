@@ -33,6 +33,7 @@ def minimal_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         "LLM_API_KEY",
         "DTK_API_URL",
         "DTK_API_KEY",
+        "DTK_IDENTITY_ID",
         "SIYUAN_TOKEN",
         "SIYUAN_NOTEBOOK_ID",
         "SIYUAN_API_URL",
@@ -557,3 +558,76 @@ def test_local_asr_service_down_reports_warn(
     assert "未启动或不可达" in check["detail"]
     assert "启动本机语音识别服务" in check["fix_hint"]
     assert "asr_transcribe" not in report["ready_modes"]
+
+
+def test_dtk_auth_me_with_identity_manage_reports_favorites_supported(
+    minimal_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DTK_API_URL", "http://127.0.0.1:8000")
+    monkeypatch.setenv("DTK_API_KEY", "good-key")
+
+    def fake_get(url: str, **kwargs: Any) -> httpx.Response:
+        if url.endswith("/api/v1/auth/me"):
+            return httpx.Response(
+                200,
+                json={"data": {"scopes": ["douyin:read", "identity:manage"]}},
+                request=httpx.Request("GET", url),
+            )
+        return httpx.Response(200, json={"data": []}, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(doctor.httpx, "get", fake_get)
+
+    report = doctor.run_doctor(load_settings())
+    check = {item["name"]: item for item in report["checks"]}["dtk_api_url"]
+
+    assert check["status"] == "ok"
+    assert "支持公开视频与收藏夹" in check["detail"]
+    assert "douyin_engine" in report["ready_modes"]
+
+
+def test_dtk_auth_me_without_identity_manage_keeps_ok_with_hint(
+    minimal_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DTK_API_URL", "http://127.0.0.1:8000")
+    monkeypatch.setenv("DTK_API_KEY", "good-key")
+
+    def fake_get(url: str, **kwargs: Any) -> httpx.Response:
+        if url.endswith("/api/v1/auth/me"):
+            return httpx.Response(
+                200,
+                json={"scopes": ["douyin:read"]},
+                request=httpx.Request("GET", url),
+            )
+        return httpx.Response(200, json={"data": []}, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(doctor.httpx, "get", fake_get)
+
+    report = doctor.run_doctor(load_settings())
+    check = {item["name"]: item for item in report["checks"]}["dtk_api_url"]
+
+    assert check["status"] == "ok"
+    assert "仅支持公开视频（查收藏夹需补 identity:manage 权限）" in check["detail"]
+    assert "douyin_engine" in report["ready_modes"]
+
+
+def test_dtk_auth_me_exception_does_not_fail_ok_dtk(
+    minimal_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DTK_API_URL", "http://127.0.0.1:8000")
+    monkeypatch.setenv("DTK_API_KEY", "good-key")
+
+    def fake_get(url: str, **kwargs: Any) -> httpx.Response:
+        if url.endswith("/api/v1/auth/me"):
+            raise httpx.ConnectError("boom", request=httpx.Request("GET", url))
+        return httpx.Response(200, json={"data": []}, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(doctor.httpx, "get", fake_get)
+
+    report = doctor.run_doctor(load_settings())
+    check = {item["name"]: item for item in report["checks"]}["dtk_api_url"]
+
+    assert check["status"] == "ok"
+    assert "douyin_engine" in report["ready_modes"]
