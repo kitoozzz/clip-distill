@@ -162,6 +162,8 @@ def _print_fetch_human(items: list[dict[str, Any]]) -> None:
             print(f"    付费服务: {item['paid_service_used']}")
         if item.get("missing_reason"):
             print(f"    覆盖说明: {item['missing_reason']}")
+        for warning in item.get("warnings") or []:
+            print(f"    提醒: {warning}")
         body = str(item.get("text") or item.get("description") or "")
         if body:
             preview = body if len(body) <= 300 else body[:300] + " ..."

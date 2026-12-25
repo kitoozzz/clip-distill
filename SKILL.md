@@ -18,6 +18,18 @@ description: 采集、抓取、转文字并总结公开网页、微信公众号�
 
 自动提炼与思源推送属于可选增强，按后文密钥规范和成本决策决定是否配置。
 
+## 抖音与思源高频排障速查表
+
+> 仅限 Agent 内部排查执行，严禁把命令、字段或参数直接甩给用户；对外一律按「对用户表达红线」用大白话汇报。
+
+| 症状 | 原因 | 一行 PowerShell 处理命令 |
+| --- | --- | --- |
+| `DTK_API_URL` 超时 | Docker Desktop 或 DTK 容器未启动 | `docker info --format '{{.ServerVersion}}'; docker compose -p dtk -f docker/compose.yml up -d --wait --wait-timeout 300` |
+| `IDENTITY_POOL_EXHAUSTED` | 身份池为空，未导小号 Cookie 或 browser profile 未开 | `docker compose -p dtk -f docker/compose.yml --profile browser up -d`（无 profile 则按 `docs/dtk-setup.md` 导入小号 Cookie） |
+| `INVALID_PARAM (drift)` | 导入 Cookie 的 UA 非 `Chrome/154` 档位（容差 <= 2 个大版本） | `uv run python -c "from clip_distill.extractors.base import UA; print(UA)"` 核对后按 `docs/dtk-setup.md` 用 `Chrome/154.0.0.0` 重导 |
+| `401 UNAUTHENTICATED` | DTK 管理员未初始化、未签 Key 或 Key 无效/过期 | `docker compose -p dtk -f docker/compose.yml exec api dtk user list`（空则先 `user create admin --role admin` 再签 Key） |
+| 思源推送失败 | 6806 端口未起、`SIYUAN_TOKEN` 或笔记本 ID 错误 | `curl.exe -sS -o NUL -w "%{http_code}\n" http://127.0.0.1:6806/api/system/version; uv run clip-distill doctor --json` |
+
 ## 首次自然语言安装与初始化流程
 
 用户发来本项目 GitHub 链接，或说「帮我安装 clip-distill」「装好并帮我抓第一篇笔记」「帮我接入抖音抓取环境」时，按下面顺序一步步带用户完成。

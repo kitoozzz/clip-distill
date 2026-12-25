@@ -484,8 +484,11 @@ def _dtk_scope_summary(probe_url: str, headers: dict[str, str]) -> str:
     if not isinstance(payload, dict):
         return ""
     raw_scopes = payload.get("scopes")
-    if raw_scopes is None and isinstance(payload.get("data"), dict):
-        raw_scopes = payload["data"].get("scopes")
+    data = payload.get("data")
+    if raw_scopes is None and isinstance(data, dict):
+        raw_scopes = data.get("scopes")
+        if raw_scopes is None and isinstance(data.get("user"), dict):
+            raw_scopes = data["user"].get("scopes")
     if not isinstance(raw_scopes, list):
         return ""
     scopes = {str(item).strip() for item in raw_scopes if str(item).strip()}

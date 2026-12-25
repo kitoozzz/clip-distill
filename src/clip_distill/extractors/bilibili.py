@@ -21,6 +21,7 @@ from .base import (
     cache_dir,
     download_media_async,
     extract_info_async,
+    low_info_warnings,
     parse_subtitle_text,
     pick_subtitle_url,
     transcribe_media_with_meta,
@@ -113,6 +114,7 @@ class BilibiliExtractor:
                 text=cached,
                 cached=True,
                 missing_reason=AUDIO_ONLY_NOTE,
+                warnings=low_info_warnings(cached, fields["duration"]),
             )
 
         text = ""
@@ -146,4 +148,5 @@ class BilibiliExtractor:
             text=text,
             missing_reason=AUDIO_ONLY_NOTE,
             paid_service_used=paid_service_used,
+            warnings=low_info_warnings(text, fields["duration"]),
         )

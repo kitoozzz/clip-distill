@@ -9,7 +9,7 @@ from clip_distill.cache import hash_file_sha256, read_text_cache, write_text_cac
 from clip_distill.config import Settings
 from clip_distill.models import ExtractResult
 
-from .base import cache_dir, transcribe_media_with_meta
+from .base import cache_dir, low_info_warnings, transcribe_media_with_meta
 
 AUDIO_SUFFIXES = frozenset({".mp3", ".m4a", ".wav", ".aac", ".flac", ".ogg", ".opus"})
 VIDEO_SUFFIXES = frozenset(
@@ -67,6 +67,7 @@ class LocalExtractor:
                 text=cached,
                 cached=True,
                 missing_reason="仅语音转录，未分析画面",
+                warnings=low_info_warnings(cached),
             )
 
         text, paid_service_used = await transcribe_media_with_meta(
@@ -79,4 +80,5 @@ class LocalExtractor:
             text=text,
             missing_reason="仅语音转录，未分析画面",
             paid_service_used=paid_service_used,
+            warnings=low_info_warnings(text),
         )

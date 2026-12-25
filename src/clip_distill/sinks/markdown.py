@@ -8,7 +8,7 @@ from typing import Any
 
 import yaml
 
-from clip_distill.models import ExtractResult
+from clip_distill.models import LOW_INFO_WARNING, ExtractResult
 
 DEFAULT_TITLE = "未命名"
 DEFAULT_TEMPLATE_NAME = "article"
@@ -96,21 +96,39 @@ def validate_note(md_text: str) -> list[str]:
     stripped = body.strip()
     if not stripped or stripped == EMPTY_BODY_MARKER:
         warnings.append("正文为空或只有占位文字，这篇笔记没有可用内容")
+    if LOW_INFO_WARNING in body:
+        warnings.append(LOW_INFO_WARNING)
     return warnings
+
+
+def _result_warnings(result: ExtractResult) -> list[str]:
+    raw = getattr(result, "warnings", None) or []
+    seen: list[str] = []
+    for item in raw:
+        text = str(item).strip()
+        if text and text not in seen:
+            seen.append(text)
+    return seen
 
 
 def _coverage_notice(result: ExtractResult) -> str:
     coverage = str(getattr(result, "coverage", "full") or "full")
     partial = bool(getattr(result, "partial", False))
-    if coverage == "full" and not partial:
+    warnings = _result_warnings(result)
+    if coverage == "full" and not partial and not warnings:
         return ""
 
-    reason = str(getattr(result, "missing_reason", "") or "").strip()
-    lines = ["> [!warning] 覆盖说明", f"> 本文不是完整覆盖：{reason or '内容可能缺失'}"]
-    if coverage == "audio_only":
-        lines.append(
-            "> 仅基于字幕或语音转录整理，未分析视频画面（图表、演示、字幕特效等可能缺失）。"
-        )
+    if coverage != "full" or partial:
+        reason = str(getattr(result, "missing_reason", "") or "").strip()
+        lines = ["> [!warning] 覆盖说明", f"> 本文不是完整覆盖：{reason or '内容可能缺失'}"]
+        if coverage == "audio_only":
+            lines.append(
+                "> 仅基于字幕或语音转录整理，未分析视频画面（图表、演示、字幕特效等可能缺失）。"
+            )
+    else:
+        lines = ["> [!warning] 内容提醒"]
+    for warning in warnings:
+        lines.append(f"> 提醒：{warning}")
     return "\n".join(lines) + "\n\n"
 
 

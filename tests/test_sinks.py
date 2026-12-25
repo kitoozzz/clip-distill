@@ -84,6 +84,38 @@ def test_save_raw_markdown_adds_coverage_notice(tmp_path: Path) -> None:
     assert "未分析视频画面" in text
 
 
+def test_save_raw_markdown_includes_warnings_and_validate_echoes(tmp_path: Path) -> None:
+    from clip_distill.models import LOW_INFO_WARNING
+    from clip_distill.sinks.markdown import validate_note
+
+    path = save_raw_markdown(
+        _result(
+            coverage="audio_only",
+            missing_reason="仅获取音频，未分析视频画面",
+            text="音乐",
+            warnings=[LOW_INFO_WARNING, LOW_INFO_WARNING],
+        ),
+        tmp_path,
+    )
+    text = path.read_text(encoding="utf-8")
+    assert text.count(LOW_INFO_WARNING) == 1
+    assert f"> 提醒：{LOW_INFO_WARNING}" in text
+    assert LOW_INFO_WARNING in validate_note(text)
+
+    # full 覆盖下单独带 warnings 也能落盘提醒
+    full_path = save_raw_markdown(
+        _result(
+            source_key="web:warn123",
+            title="带提醒文章",
+            warnings=[LOW_INFO_WARNING],
+        ),
+        tmp_path,
+    )
+    full_text = full_path.read_text(encoding="utf-8")
+    assert "> [!warning] 内容提醒" in full_text
+    assert f"> 提醒：{LOW_INFO_WARNING}" in full_text
+
+
 def test_save_raw_markdown_does_not_overwrite_other_source(tmp_path: Path) -> None:
     first = save_raw_markdown(_result(), tmp_path)
     second = save_raw_markdown(_result(source_key="web:other999"), tmp_path)

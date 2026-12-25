@@ -189,6 +189,7 @@ def test_extract_result_to_dict() -> None:
     assert data["partial"] is False
     assert data["paid_service_used"] == ""
     assert data["duration"] == 0
+    assert data["warnings"] == []
     assert set(data) == {
         "source_key",
         "platform",
@@ -204,6 +205,7 @@ def test_extract_result_to_dict() -> None:
         "partial",
         "missing_reason",
         "paid_service_used",
+        "warnings",
     }
 
     # 改成音频待转录状态后字典跟着变

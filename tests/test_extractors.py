@@ -537,3 +537,69 @@ def test_douyin_dtk_other_business_error_keeps_status_code_and_redacts() -> None
     assert "expand_failed" in err.message
     assert "sk-secret-123456" not in err.message
     assert "***" in err.message
+
+
+def test_ua_unified_to_chrome_154() -> None:
+    assert "Chrome/154.0.0.0" in xbase.UA
+    assert xbase.DEFAULT_HEADERS["User-Agent"] == xbase.UA
+    assert douyin.DL_HEADERS["User-Agent"] == xbase.UA
+
+
+def test_low_info_warnings_bgm_short_normal_and_empty() -> None:
+    # 纯 BGM / 低字速的长视频触发告警且不重复
+    bgm_warnings = xbase.low_info_warnings("音乐", duration=60)
+    assert len(bgm_warnings) == 1
+    assert "纯背景音乐" in bgm_warnings[0]
+
+    sparse_warnings = xbase.low_info_warnings("大家好感谢观看点赞关注订阅频道下次见", duration=120)
+    assert len(sparse_warnings) == 1
+
+    # 极短视频不误报
+    assert xbase.low_info_warnings("三步搞定", duration=12) == []
+
+    # 正常口播不误报
+    assert xbase.low_info_warnings("今天我们详细讲解三个提高效率的方法，第一个是先列清单，第二个是分批处理，第三个是及时复盘总结。" * 3, duration=60) == []
+
+    # 空文本 / 纯符号（含未知时长）单条告警不重复
+    empty_warnings = xbase.low_info_warnings("♪ ... \n", duration=0)
+    assert len(empty_warnings) == 1
+
+    # 未知时长但有文字时不误报
+    assert xbase.low_info_warnings("云端语音转录文本", duration=0) == []
+
+
+def test_douyin_bgm_warning_preserved_on_fetch_and_cache(tmp_path: Path) -> None:
+    settings = _settings(
+        tmp_path, dtk_api_url="http://127.0.0.1:8000", dtk_api_key="dtk-key"
+    )
+    payload = {
+        "data": {
+            "aweme_id": "7300000000000000099",
+            "caption": "纯音乐展示",
+            "duration": 60000,
+            "transcript": "纯音乐",
+        }
+    }
+    client = MagicMock()
+    client.get = AsyncMock(
+        return_value=httpx.Response(
+            200,
+            json=payload,
+            request=httpx.Request("GET", "http://127.0.0.1:8000/api/v1/douyin/video"),
+        )
+    )
+    url = "https://www.douyin.com/video/7300000000000000099"
+    first = asyncio.run(
+        DouyinExtractor().extract(
+            url, preview=False, free_only=True, settings=settings, client=client
+        )
+    )
+    second = asyncio.run(
+        DouyinExtractor().extract(
+            url, preview=False, free_only=True, settings=settings, client=client
+        )
+    )
+    assert len(first.warnings) == 1
+    assert "纯背景音乐" in first.warnings[0]
+    assert second.cached is True
+    assert second.warnings == first.warnings

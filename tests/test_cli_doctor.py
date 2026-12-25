@@ -631,3 +631,104 @@ def test_dtk_auth_me_exception_does_not_fail_ok_dtk(
 
     assert check["status"] == "ok"
     assert "douyin_engine" in report["ready_modes"]
+
+
+def test_dtk_auth_me_data_user_scopes_with_identity_manage(
+    minimal_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DTK_API_URL", "http://127.0.0.1:8000")
+    monkeypatch.setenv("DTK_API_KEY", "good-key")
+
+    def fake_get(url: str, **kwargs: Any) -> httpx.Response:
+        if url.endswith("/api/v1/auth/me"):
+            return httpx.Response(
+                200,
+                json={"data": {"user": {"scopes": ["douyin:read", "identity:manage"]}}},
+                request=httpx.Request("GET", url),
+            )
+        return httpx.Response(200, json={"data": []}, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(doctor.httpx, "get", fake_get)
+
+    report = doctor.run_doctor(load_settings())
+    check = {item["name"]: item for item in report["checks"]}["dtk_api_url"]
+
+    assert check["status"] == "ok"
+    assert "支持公开视频与收藏夹" in check["detail"]
+    assert "douyin_engine" in report["ready_modes"]
+
+
+def test_dtk_auth_me_data_user_scopes_read_only(
+    minimal_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DTK_API_URL", "http://127.0.0.1:8000")
+    monkeypatch.setenv("DTK_API_KEY", "good-key")
+
+    def fake_get(url: str, **kwargs: Any) -> httpx.Response:
+        if url.endswith("/api/v1/auth/me"):
+            return httpx.Response(
+                200,
+                json={"data": {"user": {"scopes": ["douyin:read"]}}},
+                request=httpx.Request("GET", url),
+            )
+        return httpx.Response(200, json={"data": []}, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(doctor.httpx, "get", fake_get)
+
+    report = doctor.run_doctor(load_settings())
+    check = {item["name"]: item for item in report["checks"]}["dtk_api_url"]
+
+    assert check["status"] == "ok"
+    assert "仅支持公开视频（查收藏夹需补 identity:manage 权限）" in check["detail"]
+    assert "douyin_engine" in report["ready_modes"]
+
+
+def test_dtk_auth_me_data_user_invalid_type_keeps_ok(
+    minimal_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DTK_API_URL", "http://127.0.0.1:8000")
+    monkeypatch.setenv("DTK_API_KEY", "good-key")
+
+    def fake_get(url: str, **kwargs: Any) -> httpx.Response:
+        if url.endswith("/api/v1/auth/me"):
+            return httpx.Response(
+                200,
+                json={"data": {"user": "invalid"}},
+                request=httpx.Request("GET", url),
+            )
+        return httpx.Response(200, json={"data": []}, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(doctor.httpx, "get", fake_get)
+
+    report = doctor.run_doctor(load_settings())
+    check = {item["name"]: item for item in report["checks"]}["dtk_api_url"]
+
+    assert check["status"] == "ok"
+    assert "支持公开视频" not in check["detail"]
+    assert "douyin_engine" in report["ready_modes"]
+
+
+def test_cli_fetch_surfaces_warnings_in_json_and_human(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    warn_msg = "转录有效文字过少，可能为纯背景音乐或画面烧录字幕"
+
+    async def fake_extract_one(target: str, **kwargs: Any) -> dict[str, Any]:
+        result = _fake_result(title="纯音乐短视频")
+        result["warnings"] = [warn_msg]
+        return result
+
+    monkeypatch.setattr(cli, "extract_one", fake_extract_one)
+
+    code_json = cli.main(["fetch", "https://example.com/bgm", "--json"])
+    payload = json.loads(capsys.readouterr().out)
+    assert code_json == 0
+    assert payload["results"][0]["warnings"] == [warn_msg]
+
+    code_human = cli.main(["fetch", "https://example.com/bgm"])
+    out = capsys.readouterr().out
+    assert code_human == 0
+    assert f"提醒: {warn_msg}" in out

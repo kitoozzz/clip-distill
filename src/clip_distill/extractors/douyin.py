@@ -17,17 +17,16 @@ from clip_distill.models import ExtractResult
 
 from .base import (
     DEFAULT_HEADERS,
+    UA,
     cache_dir,
+    low_info_warnings,
     transcribe_media_with_meta,
 )
 
 DOMAINS = ("douyin.com", "iesdouyin.com", "v.douyin.com")
 # 抖音 CDN 防盗链：不带 UA / Referer 直接 403。
 DL_HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-        "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-    ),
+    "User-Agent": UA,
     "Referer": "https://www.douyin.com/",
 }
 AUDIO_ONLY_NOTE = "仅获取音频，未分析视频画面"
@@ -411,6 +410,7 @@ class DouyinExtractor:
                 text=cached,
                 cached=True,
                 missing_reason=AUDIO_ONLY_NOTE,
+                warnings=low_info_warnings(cached, fields["duration"]),
             )
 
         text = str(info.get("text") or "").strip()
@@ -445,4 +445,5 @@ class DouyinExtractor:
             text=text,
             missing_reason=AUDIO_ONLY_NOTE,
             paid_service_used=paid_service_used,
+            warnings=low_info_warnings(text, fields["duration"]),
         )

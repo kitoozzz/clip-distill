@@ -28,17 +28,40 @@ from clip_distill.errors import (
     E_PAID_BLOCKED,
     ClipError,
 )
-from clip_distill.models import ExtractResult
+from clip_distill.models import LOW_INFO_WARNING, ExtractResult
 
 UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    "(KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36"
 )
 DEFAULT_HEADERS = {"User-Agent": UA, "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8"}
 SUB_LANGS = ("ai-zh", "zh-CN", "zh-Hans", "zh", "zh-Hant", "en")
 
 DEFAULT_ASR_BASE = "https://api.siliconflow.cn/v1"
 DEFAULT_ASR_MODEL = "FunAudioLLM/SenseVoiceSmall"
+
+# 低信息量 / 纯 BGM 判定阈值：只对 >=30s 音视频检查字数与字速，避免误伤极短视频
+LOW_INFO_MIN_DURATION = 30
+LOW_INFO_MIN_CHARS = 15
+LOW_INFO_MIN_CHARS_PER_SEC = 0.5
+_NON_WORD_RE = re.compile(r"[\W_]+")
+
+
+def low_info_warnings(text: str, duration: int = 0) -> list[str]:
+    """检测纯背景音乐或烧录字幕导致的低信息量转录，返回去重的人话提醒列表。"""
+    effective_chars = len(_NON_WORD_RE.sub("", text or ""))
+    if effective_chars == 0:
+        return [LOW_INFO_WARNING]
+    try:
+        seconds = int(duration or 0)
+    except (TypeError, ValueError):
+        seconds = 0
+    if seconds >= LOW_INFO_MIN_DURATION and (
+        effective_chars < LOW_INFO_MIN_CHARS
+        or effective_chars / seconds < LOW_INFO_MIN_CHARS_PER_SEC
+    ):
+        return [LOW_INFO_WARNING]
+    return []
 
 # yt-dlp 读浏览器 Cookie 时常见的锁库报错，命中的一律包装成可读提示。
 COOKIE_LOCK_HINTS = (
