@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "clip-distill"
-version = "1.1.0"
+version = "1.1.1"
 description = "极简 Agent 原生内容采集与知识提炼工具（抖音/B站/公众号/网页 → Markdown / 思源）"
 readme = "README.md"
 license = { text = "MIT" }
